@@ -344,16 +344,36 @@ public final class CliApplication implements AutoCloseable {
      * case of a replacement that happens to have exactly the same size.
      */
     public List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh) throws CliException {
-        List<CliFileResult> results = new ArrayList<>();
+        return identify(inputs, output, refresh, "identify these files");
+    }
+
+    /**
+     * Identifies files after checking, before anything is hashed, that a login is available when the run
+     * needs AniDB. {@code purpose} completes "AniDB login required to ..." in the message when it is not.
+     */
+    private List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh, String purpose)
+            throws CliException {
         List<Path> files = discover(inputs, output);
+        List<Job> jobs = new ArrayList<>(files.size());
+        boolean needsAniDB = false;
+        for (Path file : files) {
+            Job job = AppContext.jobs.add(file.toFile());
+            jobs.add(job);
+            needsAniDB |= job != null && (refresh != Refresh.NONE || !isCacheHit(job));
+        }
+        if (needsAniDB) {
+            requireLogin(purpose);
+        }
+
+        List<CliFileResult> results = new ArrayList<>();
         for (int index = 0; index < files.size(); index++) {
             CliFileResult result = new CliFileResult(files.get(index));
             results.add(result);
             try {
                 output.progress("Identifying", result.source);
-                identify(result, refresh);
+                identify(result, jobs.get(index), refresh);
             } catch (CliException exception) {
-                // Nothing was sent for this file (no login), so it counts as not tried.
+                // Nothing was sent for this file (no session), so it counts as not tried.
                 results.removeLast();
                 throw CliException.stopped(exception, results, files.size() - index);
             } catch (AniDBException exception) {
@@ -370,8 +390,17 @@ public final class CliApplication implements AutoCloseable {
         return results;
     }
 
-    private void identify(CliFileResult result, Refresh refresh) throws IOException, AniDBException, CliException {
-        Job job = AppContext.jobs.add(result.source.toFile());
+    private void requireLogin(String purpose) throws CliException {
+        if (resolvedUsername() == null || resolvedPassword() == null) {
+            throw new CliException(
+                    "AniDB login required to " + purpose + ". Run `" + LaunchedCommand.command("login")
+                            + "`, then repeat this command.",
+                    CliExitCode.NEEDS_USER);
+        }
+    }
+
+    private void identify(CliFileResult result, Job job, Refresh refresh)
+            throws IOException, AniDBException, CliException {
         if (job == null) {
             throw new IOException("File is already queued.");
         }
@@ -848,7 +877,7 @@ public final class CliApplication implements AutoCloseable {
         }
         // ADD and REMOVE re-query AniDB first so they act on the current MyList entry. The cached
         // hash stays valid, so this is a remote refresh rather than a full re-hash.
-        List<CliFileResult> results = identify(inputs, output, Refresh.REMOTE);
+        List<CliFileResult> results = identify(inputs, output, Refresh.REMOTE, "update MyList for these files");
         if (results.isEmpty()) {
             return results;
         }

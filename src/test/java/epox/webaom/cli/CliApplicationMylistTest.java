@@ -193,6 +193,25 @@ class CliApplicationMylistTest {
     }
 
     @Test
+    void mylistWritesAskForALoginBeforeTouchingAnyFile() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        storedIdentification(321);
+        AniDBFileClient client = mock(AniDBFileClient.class);
+
+        CliException failure = assertThrows(CliException.class, () -> application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput()));
+
+        assertEquals(4, failure.exitCode());
+        assertTrue(failure.getMessage().startsWith("AniDB login required to update MyList for these files."));
+        verify(client, never()).connect();
+    }
+
+    @Test
     void statusAndRemoveReportAnAbsentMylistEntry() throws Exception {
         storedIdentification(0);
         CliFileResult status = application(mock(AniDBFileClient.class))

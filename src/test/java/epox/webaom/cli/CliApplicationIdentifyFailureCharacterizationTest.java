@@ -252,6 +252,64 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         verify(databaseManager, never()).update(anyInt(), any(), anyInt());
     }
 
+    @Test
+    void missingLoginIsReportedBeforeAnyFileIsHashed() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        Path cached = Files.writeString(tempDirectory.resolve("cached.mkv"), "video");
+        Job cachedJob = completeCachedJob(cached);
+        Path fresh = Files.writeString(tempDirectory.resolve("fresh.mkv"), "new video");
+        Job freshJob = new Job(fresh.toFile(), Job.HASHWAIT);
+        when(jobs.add(fresh.toFile())).thenReturn(freshJob);
+        AniDBFileClient client = connectedClient();
+
+        CliException failure = assertThrows(
+                CliException.class, () -> application(client).identify(List.of(cached, fresh), silentOutput()));
+
+        assertEquals(4, failure.exitCode());
+        assertTrue(failure.getMessage().startsWith("AniDB login required to identify these files. Run `"));
+        assertTrue(failure.getMessage().endsWith("login`, then repeat this command."));
+        assertNull(freshJob.ed2kHash);
+        assertEquals("cached-hash", cachedJob.ed2kHash);
+        verify(client, never()).connect();
+    }
+
+    @Test
+    void refreshNeedsALoginEvenWhenEveryFileIsCached() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        Path cached = Files.writeString(tempDirectory.resolve("cached.mkv"), "video");
+        completeCachedJob(cached);
+
+        CliException failure = assertThrows(CliException.class, () -> application(connectedClient())
+                .identify(List.of(cached), silentOutput(), CliApplication.Refresh.FULL));
+
+        assertEquals(4, failure.exitCode());
+        assertTrue(failure.getMessage().startsWith("AniDB login required"));
+    }
+
+    @Test
+    void cacheHitsNeedNoLogin() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        Path cached = Files.writeString(tempDirectory.resolve("cached.mkv"), "video");
+        completeCachedJob(cached);
+        AniDBFileClient client = connectedClient();
+
+        CliFileResult result =
+                application(client).identify(List.of(cached), silentOutput()).getFirst();
+
+        assertEquals(CliFileResult.Status.IDENTIFIED, result.status);
+        verify(client, never()).connect();
+    }
+
+    private Job completeCachedJob(Path source) throws Exception {
+        Job job = cachedIdentifiedJob(source);
+        job.anidbFile.setAnime(new Anime(1));
+        job.anidbFile.setEpisode(new Episode(2));
+        return job;
+    }
+
     private Job cachedIdentifiedJob(Path source) throws Exception {
         Job job = new Job(source.toFile(), Job.FINISHED);
         job.fileSize = Files.size(source);

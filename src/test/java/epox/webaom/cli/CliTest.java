@@ -338,7 +338,7 @@ class CliTest {
         Invocation invocation = invoke("identify", file.toString(), "--config", config.toString());
 
         assertEquals(4, invocation.exitCode());
-        assertTrue(invocation.err().contains("AniDB credentials are missing"));
+        assertTrue(invocation.err().contains("AniDB login required to identify these files."));
     }
 
     @Test
