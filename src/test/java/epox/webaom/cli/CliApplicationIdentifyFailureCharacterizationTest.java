@@ -125,8 +125,26 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         CliException failure = assertThrows(CliException.class, () -> application(client)
                 .identify(List.of(source), silentOutput(), CliApplication.Refresh.REMOTE));
 
-        assertEquals(2, failure.exitCode());
+        assertEquals(3, failure.exitCode());
         assertEquals("timed out", failure.getMessage());
+    }
+
+    @Test
+    void banDuringIdentificationStopsTheBatchWithTheBanCode() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("banned.mkv"), "video");
+        Job job = new Job(source.toFile(), Job.FINISHED);
+        job.fileSize = Files.size(source);
+        job.ed2kHash = "cached-hash";
+        when(jobs.add(source.toFile())).thenReturn(job);
+        AniDBFileClient client = connectedClient();
+        when(client.retrieveFileData(eq(job.fileSize), eq("cached-hash"), anyString()))
+                .thenThrow(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+
+        CliException failure = assertThrows(CliException.class, () -> application(client)
+                .identify(List.of(source), silentOutput(), CliApplication.Refresh.REMOTE));
+
+        assertEquals(5, failure.exitCode());
+        assertTrue(failure.getMessage().contains("AniDB reported a temporary ban"));
     }
 
     @Test

@@ -86,7 +86,8 @@ public final class CliApplication implements AutoCloseable {
         boolean configExists = options.existsOnDisk();
         boolean loaded = options.loadFromFileQuietly();
         if (configExists && !loaded) {
-            throw new CliException("Could not load WebAOM configuration: " + options.getFilePath(), 2);
+            throw new CliException(
+                    "Could not load WebAOM configuration: " + options.getFilePath(), CliExitCode.NEEDS_USER);
         }
         AppContext.userPass.username = null;
         AppContext.userPass.password = null;
@@ -135,7 +136,7 @@ public final class CliApplication implements AutoCloseable {
     private static void initializeDatabase(Options options) throws CliException {
         String failure = openDatabase(options);
         if (failure != null) {
-            throw new CliException(failure, 2);
+            throw new CliException(failure, CliExitCode.NEEDS_USER);
         }
     }
 
@@ -171,7 +172,7 @@ public final class CliApplication implements AutoCloseable {
     public boolean upgradeDatabase(CliOutput output, boolean assumeYes) throws CliException {
         String connectionString = resolveConnectionString(options);
         if (!isSupportedDatabaseUrl(connectionString)) {
-            throw new CliException("Unsupported database type in WebAOM configuration.", 2);
+            throw new CliException("Unsupported database type in WebAOM configuration.", CliExitCode.NEEDS_USER);
         }
         DatabaseManager manager = DatabaseManagerFactory.create(connectionString);
         manager.setLoadAllJobs(false);
@@ -192,7 +193,7 @@ public final class CliApplication implements AutoCloseable {
             manager.shutdown();
             if (!declined) {
                 // Configuration or environment problem: same exit code the other commands use.
-                throw new CliException(detail, 2);
+                throw new CliException(detail, CliExitCode.NEEDS_USER);
             }
             output.error(detail);
             return false;
@@ -291,7 +292,7 @@ public final class CliApplication implements AutoCloseable {
             }
             return files;
         } catch (IOException exception) {
-            throw new CliException(exception.getMessage(), 2, exception);
+            throw new CliException(exception.getMessage(), CliExitCode.USAGE, exception);
         }
     }
 
@@ -347,7 +348,7 @@ public final class CliApplication implements AutoCloseable {
             } catch (AniDBException exception) {
                 // Connection-level failures (ban, dead session, timeouts) are fatal for the whole
                 // batch; keeping on querying AniDB per file would violate its flood policy.
-                throw new CliException(usefulMessage(exception), 2, exception);
+                throw anidbFailure(exception);
             } catch (Exception exception) {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);
@@ -532,7 +533,7 @@ public final class CliApplication implements AutoCloseable {
         if (!errors.isEmpty()) {
             throw new CliException(
                     "Rename preflight failed:" + System.lineSeparator() + String.join(System.lineSeparator(), errors),
-                    2);
+                    CliExitCode.USAGE);
         }
     }
 
@@ -568,7 +569,7 @@ public final class CliApplication implements AutoCloseable {
         if (!errors.isEmpty()) {
             throw new CliException(
                     "Rename preflight failed:" + System.lineSeparator() + String.join(System.lineSeparator(), errors),
-                    2);
+                    CliExitCode.USAGE);
         }
     }
 
@@ -943,7 +944,8 @@ public final class CliApplication implements AutoCloseable {
         String password = resolvedPassword();
         if (username == null || password == null) {
             throw new CliException(
-                    "AniDB credentials are missing. Run `webaom login` or set WEBAOM_USERNAME and WEBAOM_PASSWORD.", 2);
+                    "AniDB credentials are missing. Run `webaom login` or set WEBAOM_USERNAME and WEBAOM_PASSWORD.",
+                    CliExitCode.NEEDS_USER);
         }
 
         String host = valueOr(options.getString(Options.STR_HOST_URL), AniDBConnection.DEFAULT_HOST);
@@ -968,23 +970,65 @@ public final class CliApplication implements AutoCloseable {
         candidate.set(username, password, apiKey);
         try {
             if (!candidate.connect()) {
-                throw new CliException(valueOr(candidate.getLastError(), "Could not connect to AniDB."), 2);
+                throw new CliException(
+                        valueOr(candidate.getLastError(), "Could not connect to AniDB."), CliExitCode.UNAVAILABLE);
             }
-            if (candidate.encrypt() < 0) {
-                throw new CliException("AniDB encryption setup failed.", 2);
+            if (encrypt(candidate) < 0) {
+                throw new CliException("AniDB encryption setup failed.", CliExitCode.UNAVAILABLE);
             }
             if (!candidate.login()) {
-                throw new CliException("AniDB authentication failed.", 2);
+                throw new CliException("AniDB authentication failed.", CliExitCode.NEEDS_USER);
             }
             connection = candidate;
-        } catch (IOException | AniDBException exception) {
+        } catch (IOException exception) {
             candidate.disconnect();
-            throw new CliException(usefulMessage(exception), 2, exception);
+            throw new CliException(usefulMessage(exception), CliExitCode.UNAVAILABLE, exception);
+        } catch (AniDBException exception) {
+            candidate.disconnect();
+            throw anidbFailure(exception);
         } catch (CliException exception) {
             candidate.disconnect();
             throw exception;
         }
         return connection;
+    }
+
+    private static int encrypt(AniDBFileClient candidate) throws IOException, AniDBException, CliException {
+        try {
+            return candidate.encrypt();
+        } catch (AniDBException exception) {
+            // ENCRYPT reports an unknown user or a missing AniPass this way; only the user can fix either.
+            if (exception.is(AniDBException.ENCRYPTION)) {
+                throw new CliException(usefulMessage(exception), CliExitCode.NEEDS_USER, exception);
+            }
+            throw exception;
+        }
+    }
+
+    /** Turns a connection-level AniDB failure into the error that stops the run, with its exit code. */
+    static CliException anidbFailure(AniDBException exception) {
+        return new CliException(anidbMessage(exception), CliExitCode.forAniDB(exception), exception);
+    }
+
+    private static String anidbMessage(AniDBException exception) {
+        if (exception.is(AniDBException.USER_BANNED)) {
+            String reason = valueOr(exception.getMessage(), "");
+            if (reason.startsWith("Banned:")) {
+                reason = reason.substring("Banned:".length()).trim();
+            }
+            String detail = reason.isBlank() || reason.equalsIgnoreCase("Unknown") ? "" : " (" + reason + ")";
+            return "AniDB reported a temporary ban" + detail + ". AniDB gives no expiry; bans last from 15 "
+                    + "minutes to several hours. Pause scheduled runs and wait before running the same command "
+                    + "again.";
+        }
+        if (exception.is(AniDBException.CLIENT_BANNED)) {
+            return "AniDB no longer accepts this version of WebAOM. Update WebAOM to the latest release; "
+                    + "waiting will not fix this.";
+        }
+        if (exception.is(AniDBException.CLIENT_OUTDATED)) {
+            return "AniDB requires a newer version of WebAOM. Update WebAOM to the latest release.";
+        }
+        return usefulMessage(exception);
     }
 
     private EnumSet<FileHasher.Algorithm> configuredAlgorithms() {

@@ -158,7 +158,7 @@ public class AniDBConnectionResponse {
                 if (separatorIndex > 0) {
                     banReason = rawResponse.substring(separatorIndex + 1);
                 }
-                throw new AniDBException(AniDBException.CLIENT_USER, "Banned: " + banReason);
+                throw new AniDBException(AniDBException.USER_BANNED, "Banned: " + banReason);
             case LOGIN_ACCEPTED:
             case LOGIN_ACCEPTED_NEW_VER:
                 separatorIndex = rawResponse.indexOf("LOGIN ACCEPTED");

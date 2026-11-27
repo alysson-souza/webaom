@@ -166,7 +166,7 @@ public final class Cli implements Callable<Integer> {
                 cause = cause.getCause();
             }
             cmd.getErr().println(handlerStyle.error("Error:") + " " + handlerStyle.text(usefulMessage(cause)));
-            return 1;
+            return CliExitCode.FAILED;
         });
         commandLine.setParameterExceptionHandler((exception, arguments) -> {
             exception
@@ -178,7 +178,7 @@ public final class Cli implements Callable<Integer> {
                     .getErr()
                     .println(handlerStyle.detail(
                             "Try '" + exception.getCommandLine().getCommandName() + " --help' for more information."));
-            return 2;
+            return CliExitCode.USAGE;
         });
         return commandLine.execute(args);
     }
@@ -236,7 +236,7 @@ public final class Cli implements Callable<Integer> {
 
     private CliInput openPrompt(String command) throws CliException {
         if (!interactive) {
-            throw new CliException(command + " requires an interactive terminal.", 2);
+            throw new CliException(command + " requires an interactive terminal.", CliExitCode.USAGE);
         }
         return promptFactory.open(style());
     }
@@ -261,7 +261,7 @@ public final class Cli implements Callable<Integer> {
     }
 
     private static int resultCode(List<CliFileResult> results) {
-        return results.stream().anyMatch(CliFileResult::failed) ? 1 : 0;
+        return results.stream().anyMatch(CliFileResult::failed) ? CliExitCode.FAILED : CliExitCode.OK;
     }
 
     public static final class VersionProvider implements CommandLine.IVersionProvider {
@@ -624,7 +624,9 @@ public final class Cli implements Callable<Integer> {
                     if (exception instanceof InterruptedException) {
                         Thread.currentThread().interrupt();
                     }
-                    int exitCode = exception instanceof CliException cliException ? cliException.exitCode() : 1;
+                    int exitCode = exception instanceof CliException cliException
+                            ? cliException.exitCode()
+                            : CliExitCode.FAILED;
                     throw CliException.withPath(
                             "Editor failed; your rules file was kept at "
                                     + temporary
@@ -643,7 +645,7 @@ public final class Cli implements Callable<Integer> {
                                     + temporary
                                     + System.lineSeparator()
                                     + exception.getMessage(),
-                            1,
+                            CliExitCode.FAILED,
                             exception,
                             temporary);
                 }
@@ -653,7 +655,7 @@ public final class Cli implements Callable<Integer> {
                 if (!application.options().saveToFileUnchecked()) {
                     throw CliException.withPath(
                             "Could not save the WebAOM configuration; your edited file was kept at " + temporary,
-                            1,
+                            CliExitCode.NEEDS_USER,
                             null,
                             temporary);
                 }
@@ -693,7 +695,7 @@ public final class Cli implements Callable<Integer> {
             }
             int exit = process.waitFor();
             if (exit != 0) {
-                throw new CliException("Editor exited with status " + exit + ".", 1);
+                throw new CliException("Editor exited with status " + exit + ".", CliExitCode.FAILED);
             }
         }
 
@@ -719,13 +721,13 @@ public final class Cli implements Callable<Integer> {
                 }
             }
             if (quoted) {
-                throw new CliException("VISUAL or EDITOR contains an unmatched quote.", 2);
+                throw new CliException("VISUAL or EDITOR contains an unmatched quote.", CliExitCode.USAGE);
             }
             if (argumentStarted) {
                 command.add(argument.toString());
             }
             if (command.isEmpty()) {
-                throw new CliException("VISUAL or EDITOR does not contain an editor command.", 2);
+                throw new CliException("VISUAL or EDITOR does not contain an editor command.", CliExitCode.USAGE);
             }
             command.add(file.toString());
             return command;
@@ -838,13 +840,13 @@ public final class Cli implements Callable<Integer> {
                     String password = input.readSecret("AniDB password: ");
                     String apiKey = input.readSecret("AniDB API key (optional): ");
                     if (username == null || username.isBlank() || password == null || password.isBlank()) {
-                        throw new CliException("Username and password are required.", 2);
+                        throw new CliException("Username and password are required.", CliExitCode.USAGE);
                     }
                     UserPass credentials = new UserPass(username, password, apiKey);
                     application.options().setBoolean(Options.BOOL_STORE_PASSWORD, true);
                     application.options().setString(Options.STR_USERNAME, credentials.get(true));
                     if (!application.options().saveToFileUnchecked()) {
-                        throw new CliException("Could not save the WebAOM configuration.", 1);
+                        throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
                     }
                     output.printSuccess("Credentials saved for " + username + ".");
                     return 0;
@@ -865,7 +867,7 @@ public final class Cli implements Callable<Integer> {
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
-                return application.doctor(output) ? 0 : 1;
+                return application.doctor(output) ? CliExitCode.OK : CliExitCode.FAILED;
             }
         }
     }
@@ -900,7 +902,8 @@ public final class Cli implements Callable<Integer> {
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
                 application.setConsoleReader(root::readConfirmation);
-                return application.upgradeDatabase(output, yes) ? 0 : 1;
+                // A declined upgrade leaves a database that still needs a person's consent.
+                return application.upgradeDatabase(output, yes) ? CliExitCode.OK : CliExitCode.NEEDS_USER;
             }
         }
     }

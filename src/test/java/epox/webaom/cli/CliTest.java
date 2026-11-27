@@ -123,7 +123,7 @@ class CliTest {
 
         Invocation invocation = invoke("hash", file.toString(), "--config", config.toString(), "--format", "json");
 
-        assertEquals(2, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.out().isEmpty());
         assertTrue(invocation.err().contains("Could not load WebAOM configuration"));
         assertEquals("not a WebAOM config", Files.readString(config));
@@ -328,7 +328,7 @@ class CliTest {
     }
 
     @Test
-    void identifyPreservesMissingCredentialExitCodeForExplicitUnknownFile() throws Exception {
+    void identifyReportsMissingCredentialsAsSomethingTheUserMustFix() throws Exception {
         Path file = Files.writeString(temporaryDirectory.resolve("sample.unknown"), "abc");
         Path config = temporaryDirectory.resolve("identify-config");
         Options options = new Options(config);
@@ -337,7 +337,7 @@ class CliTest {
 
         Invocation invocation = invoke("identify", file.toString(), "--config", config.toString());
 
-        assertEquals(2, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("AniDB credentials are missing"));
     }
 
@@ -350,7 +350,7 @@ class CliTest {
 
         Invocation invocation = invoke("identify", "--config", config.toString(), temporaryDirectory.toString());
 
-        assertEquals(2, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("Unsupported database type"));
         assertFalse(invocation.out().contains("alice"));
         assertFalse(invocation.out().contains("secret"));
@@ -390,7 +390,7 @@ class CliTest {
 
         Invocation invocation = invoke("identify", "--config", config.toString(), temporaryDirectory.toString());
 
-        assertEquals(2, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("must be upgraded"));
         assertTrue(invocation.err().contains("webaom db upgrade"));
         // AppContext.confirm prints its dialog body to stderr when there is no Swing component. A
@@ -414,7 +414,7 @@ class CliTest {
 
         Invocation invocation = invoke("identify", "--config", config.toString(), temporaryDirectory.toString());
 
-        assertEquals(2, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("newer WebAOM version"));
         assertFalse(invocation.err().contains("Please update WebAOM."));
         assertFalse(invocation.err().contains("Warning:"));
@@ -431,9 +431,9 @@ class CliTest {
 
         Invocation invocation = invoke("db", "upgrade", "--config", config.toString());
 
-        // Declining is the user's choice, not a configuration fault: exit 1, and every word of it on
+        // The database still needs an upgrade a person has to approve: exit 4, and every word of it on
         // stderr so `db upgrade > file` cannot swallow the reason.
-        assertEquals(1, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("must be upgraded"));
         assertTrue(invocation.err().contains("--yes"));
         assertTrue(invocation.err().contains("nothing was changed"));
@@ -513,9 +513,9 @@ class CliTest {
 
         Invocation invocation = invoke("db", "upgrade", "--yes", "--config", config.toString());
 
-        // A database that cannot be migrated at all is an environment fault, not a declined prompt:
-        // exit 2, matching what every other command returns for an unusable database.
-        assertEquals(2, invocation.exitCode());
+        // A database that cannot be migrated at all needs the user to act: exit 4, matching what every
+        // other command returns for an unusable database.
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("predates WebAOM's migrations and cannot be upgraded"));
         assertTrue(invocation.out().isEmpty());
     }
@@ -535,7 +535,7 @@ class CliTest {
 
         Invocation invocation = invoke("db", "upgrade", "--yes", "--config", config.toString());
 
-        assertEquals(2, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("newer WebAOM version"));
         assertTrue(invocation.out().isEmpty());
     }
@@ -549,7 +549,7 @@ class CliTest {
 
         Invocation invocation = invoke("db", "upgrade", "--yes", "--config", config.toString());
 
-        assertEquals(2, invocation.exitCode());
+        assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("Unsupported database type"));
         assertFalse(invocation.err().contains("alice"));
         assertFalse(invocation.err().contains("secret"));
@@ -680,6 +680,18 @@ class CliTest {
         assertFalse(invocation.err().contains("Error:"));
         assertTrue(Files.notExists(config));
         assertTrue(input.closed);
+    }
+
+    @Test
+    void loginThatCannotSaveTheConfigurationNeedsTheUserToAct() throws Exception {
+        Path notADirectory = Files.writeString(temporaryDirectory.resolve("not-a-directory"), "file");
+        Path config = notADirectory.resolve("config");
+        FakeInput input = new FakeInput(-1, 0);
+
+        Invocation invocation = invokeInteractive(input, "login", "--config", config.toString());
+
+        assertEquals(4, invocation.exitCode());
+        assertTrue(invocation.err().contains("Could not save the WebAOM configuration"));
     }
 
     private static Invocation invoke(String... arguments) {

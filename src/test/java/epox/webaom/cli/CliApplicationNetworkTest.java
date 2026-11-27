@@ -33,6 +33,7 @@ import epox.webaom.Rules;
 import epox.webaom.db.DatabaseManager;
 import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBConnectionSettings;
+import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -114,7 +115,7 @@ class CliApplicationNetworkTest {
 
         CliException exception = assertThrows(CliException.class, application::connection);
 
-        assertEquals(2, exception.exitCode());
+        assertEquals(3, exception.exitCode());
         verify(client, never()).login();
         verify(client).disconnect();
     }
@@ -128,7 +129,7 @@ class CliApplicationNetworkTest {
 
         CliException exception = assertThrows(CliException.class, application::connection);
 
-        assertEquals(2, exception.exitCode());
+        assertEquals(3, exception.exitCode());
         verify(client, never()).login();
         verify(client).disconnect();
     }
@@ -142,7 +143,7 @@ class CliApplicationNetworkTest {
 
         CliException exception = assertThrows(CliException.class, application::connection);
 
-        assertEquals(2, exception.exitCode());
+        assertEquals(3, exception.exitCode());
         verify(client, never()).login();
         verify(client).disconnect();
     }
@@ -174,7 +175,72 @@ class CliApplicationNetworkTest {
         CliException exception = assertThrows(CliException.class, application(client)::connection);
 
         assertEquals("AniDB authentication failed.", exception.getMessage());
+        assertEquals(4, exception.exitCode());
         verify(client).disconnect();
+    }
+
+    @Test
+    void banAtLoginExitsWithTheBanCode() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        when(client.connect()).thenReturn(true);
+        when(client.encrypt()).thenReturn(20);
+        when(client.login()).thenThrow(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+
+        CliException exception = assertThrows(CliException.class, application(client)::connection);
+
+        assertEquals(5, exception.exitCode());
+        assertTrue(exception.getMessage().contains("AniDB reported a temporary ban"));
+        assertTrue(exception.getMessage().contains("flooding"));
+        verify(client).disconnect();
+    }
+
+    @Test
+    void accessDeniedAtLoginNeedsTheUserToAct() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        when(client.connect()).thenReturn(true);
+        when(client.encrypt()).thenReturn(20);
+        when(client.login()).thenThrow(new AniDBException(AniDBException.CLIENT_USER));
+
+        CliException exception = assertThrows(CliException.class, application(client)::connection);
+
+        assertEquals(4, exception.exitCode());
+    }
+
+    @Test
+    void bannedClientVersionTellsTheUserToUpdate() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        when(client.connect()).thenReturn(true);
+        when(client.encrypt()).thenReturn(20);
+        when(client.login()).thenThrow(new AniDBException(AniDBException.CLIENT_BANNED));
+
+        CliException exception = assertThrows(CliException.class, application(client)::connection);
+
+        assertEquals(4, exception.exitCode());
+        assertTrue(exception.getMessage().contains("Update WebAOM"));
+    }
+
+    @Test
+    void rejectedApiKeySetupNeedsTheUserToAct() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        when(client.connect()).thenReturn(true);
+        when(client.encrypt())
+                .thenThrow(new AniDBException(AniDBException.ENCRYPTION, "No such user. Check username."));
+
+        CliException exception = assertThrows(CliException.class, application(client)::connection);
+
+        assertEquals(4, exception.exitCode());
+    }
+
+    @Test
+    void missingCredentialsNeedTheUserToAct() {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                System.getenv("WEBAOM_USERNAME") == null && System.getenv("WEBAOM_PASSWORD") == null);
+
+        CliException exception = assertThrows(CliException.class, application(mock(AniDBFileClient.class))::connection);
+
+        assertEquals(4, exception.exitCode());
     }
 
     @Test

@@ -26,6 +26,8 @@ public class AniDBException extends Exception {
     public static final int ANIDB_OUT_OF_SERVICE = 6;
     public static final int ANIDB_SERVER_ERROR = 7;
     public static final int ENCRYPTION = 8;
+    /** Reply 555: AniDB has temporarily banned this user or address. Distinct from {@link #CLIENT_USER}. */
+    public static final int USER_BANNED = 9;
 
     private final int code;
 

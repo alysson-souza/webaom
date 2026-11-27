@@ -14,6 +14,7 @@
 package epox.webaom.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -92,7 +93,9 @@ class AniDBConnectionResponseTest {
     void protocolErrorCodesMapToTheirEstablishedClientCategories() {
         AniDBException banned =
                 assertThrows(AniDBException.class, () -> new AniDBConnectionResponse(null, 0, "555 BANNED\nreason"));
-        assertTrue(banned.is(AniDBException.CLIENT_USER));
+        // A ban must not share a category with access denied: the CLI exits 5 for one and 4 for the other.
+        assertTrue(banned.is(AniDBException.USER_BANNED));
+        assertFalse(banned.is(AniDBException.CLIENT_USER));
         assertEquals("Banned: reason", banned.getMessage());
 
         AniDBException unknownBanReason =
