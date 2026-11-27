@@ -41,14 +41,6 @@ public class AniDBFileClient extends AniDBConnection {
         return escaped;
     }
 
-    public String[] retrieveFileData(long fileSize, String ed2kHash, String fileName) throws AniDBException {
-        return lookupFile(fileSize, ed2kHash, fileName).fields();
-    }
-
-    public String[] retrieveFileData(int fileId, String fileName) throws AniDBException {
-        return lookupFile(fileId, fileName).fields();
-    }
-
     /**
      * Answer to a FILE lookup.
      *

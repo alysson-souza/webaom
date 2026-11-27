@@ -439,7 +439,8 @@ class NetworkIOManagerTest {
         String[] response = {"response"};
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenReturn(true);
-        when(connection.retrieveFileData(1000, "ed2k", "identify.mkv")).thenReturn(response);
+        when(connection.lookupFile(1000, "ed2k", "identify.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(response, false, null));
         when(AppContext.cache.parseFile(response, job)).thenAnswer(invocation -> {
             job.anidbFile = parsedFile;
             return parsedFile;
@@ -456,19 +457,59 @@ class NetworkIOManagerTest {
     }
 
     @Test
-    void identifyByOverrideMarksANullResponseUnknown() throws Exception {
+    void identifyByOverrideMarksNoSuchFileUnknown() throws Exception {
         Job job = createJob("override.mkv", Job.IDENTWAIT);
         job.fileIdOverride = 88;
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenReturn(true);
-        when(connection.retrieveFileData(88, "override.mkv")).thenReturn(null);
+        when(connection.lookupFile(88, "override.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(null, true, "No such file in AniDB: override.mkv"));
         when(AppContext.jobs.getJobNio()).thenReturn(job);
 
         connectedManager(connection).run();
 
         assertEquals(Job.UNKNOWN, job.getStatus());
-        verify(connection).retrieveFileData(88, "override.mkv");
+        verify(connection).lookupFile(88, "override.mkv");
         verify(AppContext.cache, never()).parseFile(any(String[].class), eq(job));
+    }
+
+    @Test
+    void aServerErrorFailsTheJobInsteadOfCallingTheFileUnknown() throws Exception {
+        Job job = createJob("server-error.mkv", Job.IDENTWAIT);
+        job.fileSize = 1000;
+        job.ed2kHash = "ed2k";
+        String failure = "Internal server error on server-error.mkv. (Illegal char in epname?)";
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(connection.login()).thenReturn(true);
+        when(connection.lookupFile(1000, "ed2k", "server-error.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(null, false, failure));
+        when(AppContext.jobs.getJobNio()).thenReturn(job);
+
+        connectedManager(connection).run();
+
+        assertEquals(Job.FAILED, job.getStatus());
+        assertEquals(failure, job.errorMessage);
+        assertNull(job.anidbFile);
+    }
+
+    @Test
+    void fileDataThatCannotBeReadFailsTheJobInsteadOfCallingTheFileUnknown() throws Exception {
+        Job job = createJob("unreadable.mkv", Job.IDENTWAIT);
+        job.fileSize = 1000;
+        job.ed2kHash = "ed2k";
+        String[] response = {"garbled"};
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(connection.login()).thenReturn(true);
+        when(connection.lookupFile(1000, "ed2k", "unreadable.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(response, false, null));
+        when(AppContext.cache.parseFile(response, job)).thenThrow(new NumberFormatException("For input string: \"x\""));
+        when(AppContext.jobs.getJobNio()).thenReturn(job);
+
+        connectedManager(connection).run();
+
+        assertEquals(Job.FAILED, job.getStatus());
+        assertEquals("Could not read AniDB's file data for unreadable.mkv.", job.errorMessage);
+        assertNull(job.anidbFile);
     }
 
     @Test

@@ -26,8 +26,11 @@ import epox.webaom.net.AniDBFileClient;
 import epox.webaom.net.AniDBSessionLock;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class NetworkIOManager implements Runnable {
+    private static final Logger LOGGER = Logger.getLogger(NetworkIOManager.class.getName());
     private static final String THREAD_TERMINATED_MESSAGE = "NetIO thread terminated.";
 
     private final Sleeper sleeper;
@@ -227,15 +230,23 @@ public class NetworkIOManager implements Runnable {
         JobManager.updateStatus(job, Job.IDENTIFYING);
         AppContext.gui.status1("Retrieving file data for " + job.getFile().getName());
         if (job.anidbFile == null) {
-            String[] fileData;
-            if (job.fileIdOverride > 0) {
-                fileData = AppContext.conn.retrieveFileData(
-                        job.fileIdOverride, job.getFile().getName());
-            } else {
-                fileData = AppContext.conn.retrieveFileData(
-                        job.fileSize, job.ed2kHash, job.getFile().getName());
+            String name = job.getFile().getName();
+            AniDBFileClient.FileLookup lookup = job.fileIdOverride > 0
+                    ? AppContext.conn.lookupFile(job.fileIdOverride, name)
+                    : AppContext.conn.lookupFile(job.fileSize, job.ed2kHash, name);
+            if (lookup.noSuchFile()) {
+                JobManager.updateStatus(job, Job.UNKNOWN);
+                return;
             }
-            if (fileData != null && AppContext.cache.parseFile(fileData, job) != null) {
+            // Anything short of AniDB saying it has no such file leaves the file retryable, not unknown.
+            String failure = lookup.error();
+            if (lookup.fields() != null) {
+                failure = "Could not read AniDB's file data for " + name + ".";
+                if (parsed(lookup.fields(), job)) {
+                    failure = null;
+                }
+            }
+            if (failure == null) {
                 job.mylistId = job.anidbFile.getMylistEntryId();
                 job.anidbFile.setJob(job);
                 String fileName = HyperlinkBuilder.formatAsName(job.anidbFile.getDefaultName());
@@ -245,7 +256,10 @@ public class NetworkIOManager implements Runnable {
                 AppContext.gui.println("Found " + fileName + " " + animeLink + " " + epLink + " " + fileLink);
                 JobManager.updateStatus(job, Job.IDENTIFIED);
             } else {
-                JobManager.updateStatus(job, Job.UNKNOWN);
+                job.anidbFile = null;
+                job.setError(failure);
+                AppContext.gui.println(HyperlinkBuilder.formatAsError(failure));
+                JobManager.updateStatus(job, Job.FAILED);
             }
         } else {
             if (job.anidbFile.getGroup() == null) {
@@ -261,6 +275,15 @@ public class NetworkIOManager implements Runnable {
                         (Anime) AppContext.cache.get(job.anidbFile.getAnimeId(), DatabaseManager.INDEX_ANIME));
             }
             JobManager.updateStatus(job, Job.IDENTIFIED);
+        }
+    }
+
+    private static boolean parsed(String[] fields, Job job) {
+        try {
+            return AppContext.cache.parseFile(fields, job) != null;
+        } catch (RuntimeException exception) {
+            LOGGER.log(Level.WARNING, "Could not parse AniDB file data for " + job.getFile(), exception);
+            return false;
         }
     }
 
