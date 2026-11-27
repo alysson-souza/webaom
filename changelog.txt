@@ -32,6 +32,7 @@ Unreleased:
 *Command line: long runs show what they are doing. In a terminal, one line updates in place with the step, how far along the run is, the current file, and whether it is reading the file, waiting for AniDB's rate limit or asking AniDB, plus the time taken and an estimate of the time left. In a log file or system journal there are no in-place updates: just a line when a step starts and a count once a minute.
 *Command line: pressing Ctrl-C during a long run stops it cleanly. A file being moved finishes moving first, so nothing is left half copied, and the results finished so far are still printed (`--format json` still prints a complete list). WebAOM then says what it finished, how many files it never reached, and the exact command to run again; the exit code is 130. A MyList change that was sent without a reply is reported as "outcome unknown", and the next run checks MyList before writing again. A second Ctrl-C quits at once.
 *Command line: when AniDB bans you or stops answering in the middle of a run, the message says where the run stopped (for example after 186 of 500 files), what was already done, and whether waiting and trying again is safe.
+*Rules can end with a `// comment` after any action, including FAIL, FINISH and ASSUME. Before, a comment after those made the rule stop working, so the README's example for skipping a series did nothing.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

@@ -128,6 +128,39 @@ class RuleDocumentTest {
     }
 
     @Test
+    void acceptsTrailingCommentsAfterEveryOperation() {
+        String rules = lines(
+                "IF A(Naruto) DO FAIL // Skip Naruto files",
+                "ELSE IF A(Bleach) DO FINISH // stop here",
+                "ELSE DO FINISH '-done' // finish with a suffix",
+                "DO ASSUME 26 // series length",
+                "DO ASSUME SPECIAL 4 // specials",
+                "DO SET 'x' // don't change",
+                "DO ADD 'y' WEIGHT 1.5:200 // weighted",
+                "DO RETURN 'z' // returned",
+                "DO TRUNCATE<200,...> // keep it short");
+
+        RuleDocument document = RuleDocument.parse("[rename]\n" + rules + "\n");
+
+        assertEquals(rules, document.renameRules());
+    }
+
+    @Test
+    void stillRejectsInvalidOperationsFollowedByComments() {
+        IllegalArgumentException assume = assertThrows(
+                IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO ASSUME nope // comment\n"));
+        IllegalArgumentException unknown = assertThrows(
+                IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO SKIP // comment\n"));
+        IllegalArgumentException weight = assertThrows(
+                IllegalArgumentException.class,
+                () -> RuleDocument.parse("[rename]\nDO ADD 'x' WEIGHT 1.5 // comment\n"));
+
+        assertTrue(assume.getMessage().contains("invalid ASSUME value"));
+        assertTrue(unknown.getMessage().contains("unsupported operation"));
+        assertTrue(weight.getMessage().contains("invalid WEIGHT value"));
+    }
+
+    @Test
     void rejectsMalformedWeightClauses() {
         IllegalArgumentException weight = assertThrows(
                 IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO ADD 'x' WEIGHT nope:200\n"));

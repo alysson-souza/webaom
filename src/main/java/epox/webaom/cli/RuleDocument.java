@@ -99,6 +99,8 @@ public record RuleDocument(String renameRules, String moveRules) {
             // fail documents that rename correctly.
             return;
         }
+        // The engine drops a trailing "// comment" before reading the operation.
+        operation = Rules.stripTrailingComment(operation);
 
         if (operation.startsWith("ASSUME ")) {
             validateAssume(operation, number, errors);

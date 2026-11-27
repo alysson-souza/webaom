@@ -245,6 +245,34 @@ public class Rules {
         }
     }
 
+    /**
+     * Removes a trailing {@code // comment} from a rule operation.
+     *
+     * <p>A comment starts at a {@code //} outside quoted rule text that follows whitespace or a closing quote, so
+     * {@code FAIL // Skip Naruto files} reads as {@code FAIL} while a {@code //} inside a quoted or unquoted path is
+     * kept.
+     *
+     * @param operation the text after {@code DO}
+     * @return the operation without its comment and the whitespace before it, or unchanged when it has none
+     */
+    public static String stripTrailingComment(String operation) {
+        boolean quoted = false;
+        for (int index = 0; index < operation.length() - 1; index++) {
+            char character = operation.charAt(index);
+            if (character == '\'') {
+                quoted = !quoted;
+                continue;
+            }
+            if (!quoted && character == '/' && operation.charAt(index + 1) == '/' && index > 0) {
+                char previous = operation.charAt(index - 1);
+                if (Character.isWhitespace(previous) || previous == '\'') {
+                    return operation.substring(0, index).stripTrailing();
+                }
+            }
+        }
+        return operation;
+    }
+
     static int findWeightClause(String input) {
         boolean quoted = false;
         int markerLength = " WEIGHT ".length();
@@ -455,6 +483,7 @@ public class Rules {
     }
 
     private boolean handleOperation(List<Section> sections, String operation) throws Exception {
+        operation = stripTrailingComment(operation);
         String upperOp = operation.toUpperCase();
         if (upperOp.startsWith("ADD ")) {
             sections.add(new Section(operation.substring(4)));

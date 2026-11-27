@@ -174,6 +174,28 @@ class RulesCharacterizationTest {
     }
 
     @Test
+    void apply_ignoresTrailingCommentsAfterEveryOperation() {
+        rules.setRenameRules("""
+            DO ASSUME 26 // series length
+            DO ASSUME SPECIAL 4 // specials
+            DO SET 'kept' // don't touch this
+            DO ADD '-more' WEIGHT 1.5:200 // weighted
+            DO FINISH // stop here
+            DO ADD '-ignored'
+            """);
+
+        assertEquals("kept-more.mkv", rules.apply(job).getName());
+        assertEquals(26, AppContext.assumedEpisodeCount);
+        assertEquals(4, AppContext.assumedSpecialCount);
+
+        rules.setRenameRules("DO SET 'discarded'\nIF A(42) DO FAIL // skip this anime\nDO SET 'wrong'");
+        assertEquals(job.currentFile.getAbsolutePath(), rules.apply(job).getAbsolutePath());
+
+        rules.setRenameRules("IF A(999) DO FAIL // other anime\nELSE DO SET 'else' // fallback");
+        assertEquals("else.mkv", rules.apply(job).getName());
+    }
+
+    @Test
     void apply_sanitizesIllegalCharactersAndPreservesDirectorySeparators() {
         rules.setRenameRules("DO SET 'bad`name:?*'");
         rules.setMoveRules("DO SET './Season: 1'");
