@@ -50,6 +50,7 @@ public final class CliOutput {
     private final boolean quiet;
     private final boolean verbose;
     private final CliStyle style;
+    private final CliProgress progress;
     private ResultView resultView = ResultView.STANDARD;
     private final List<CliFileResult> bufferedJson = new ArrayList<>();
     private final Set<CliFileResult> emitted = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -59,31 +60,40 @@ public final class CliOutput {
     }
 
     CliOutput(PrintWriter out, PrintWriter err, Format format, boolean quiet, boolean verbose, CliStyle style) {
+        this(
+                out,
+                err,
+                format,
+                quiet,
+                verbose,
+                style,
+                quiet ? CliProgress.disabled(err) : new CliProgress(err, false, () -> 80, System::currentTimeMillis));
+    }
+
+    CliOutput(
+            PrintWriter out,
+            PrintWriter err,
+            Format format,
+            boolean quiet,
+            boolean verbose,
+            CliStyle style,
+            CliProgress progress) {
         this.out = out;
         this.err = err;
         this.format = format;
         this.quiet = quiet;
         this.verbose = verbose;
         this.style = format == Format.TABLE ? style : CliStyle.plain();
+        this.progress = progress;
     }
 
-    public void progress(String message) {
-        if (!quiet && format == Format.TABLE) {
-            err.println(style.progress(message));
-            err.flush();
-        }
-    }
-
-    public void progress(String action, java.nio.file.Path path) {
-        if (!quiet && format == Format.TABLE) {
-            err.println(style.progress(action + " ") + style.path(path));
-            err.flush();
-        }
+    /** Where a long batch reports what it is doing; it shares stderr with every other message. */
+    CliProgress progress() {
+        return progress;
     }
 
     public void error(String message) {
-        err.println(style.error("Error:") + " " + style.text(message));
-        err.flush();
+        stderr(style.error("Error:") + " " + style.text(message));
     }
 
     /**
@@ -96,8 +106,7 @@ public final class CliOutput {
     }
 
     private void stderr(String rendered) {
-        err.println(rendered);
-        err.flush();
+        progress.println(rendered);
     }
 
     /** Writes a finished run's results at once: rows on stdout, then the summary on stderr. */
@@ -121,12 +130,19 @@ public final class CliOutput {
         if (!emitted.add(result)) {
             return;
         }
-        switch (format) {
-            case TABLE -> printTableRow(result, resultView);
-            case JSON -> bufferedJson.add(result);
-            case JSONL -> out.println(toJson(result));
+        if (format == Format.JSON) {
+            bufferedJson.add(result);
+            return;
         }
-        out.flush();
+        // stdout and stderr often share a terminal: the row must not land in the middle of the progress line.
+        progress.whileCleared(() -> {
+            if (format == Format.TABLE) {
+                printTableRow(result, resultView);
+            } else {
+                out.println(toJson(result));
+            }
+            out.flush();
+        });
     }
 
     /**

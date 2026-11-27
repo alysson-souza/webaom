@@ -42,19 +42,34 @@ public final class FileHasher {
         TTH
     }
 
+    /** Told how far hashing a file has got, after each block read. */
+    @FunctionalInterface
+    public interface Progress {
+        void hashed(long bytes, long size);
+    }
+
     public Map<Algorithm, String> hash(Path path, EnumSet<Algorithm> requested) throws IOException {
+        return hash(path, requested, (bytes, size) -> {});
+    }
+
+    public Map<Algorithm, String> hash(Path path, EnumSet<Algorithm> requested, Progress progress) throws IOException {
         EnumMap<Algorithm, HashAlgorithm> algorithms = new EnumMap<>(Algorithm.class);
         for (Algorithm algorithm : requested) {
             algorithms.put(algorithm, create(algorithm));
         }
 
         byte[] buffer = new byte[BUFFER_SIZE];
+        long size = Files.size(path);
+        long hashed = 0;
+        progress.hashed(0, size);
         try (InputStream input = Files.newInputStream(path)) {
             int read;
             while ((read = input.read(buffer)) >= 0) {
                 for (HashAlgorithm algorithm : algorithms.values()) {
                     algorithm.update(buffer, 0, read);
                 }
+                hashed += read;
+                progress.hashed(hashed, size);
             }
         }
 

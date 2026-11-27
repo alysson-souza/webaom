@@ -34,6 +34,7 @@ import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBConnectionSettings;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.AniDBRequestPacing;
 import epox.webaom.net.AniDBSessionLock;
 import epox.webaom.util.PlatformPaths;
 import java.io.IOException;
@@ -70,6 +71,7 @@ public final class CliApplication implements AutoCloseable {
     private AniDBSessionLock sessionLock;
     private Thread shutdownHook;
     private CliPrompt.Cancelled promptCancellation;
+    private CliProgress progress = CliProgress.disabled();
 
     private CliApplication(Options options, Rules rules, Set<String> extensions) {
         this(options, rules, extensions, settings -> new AniDBFileClient(null, settings));
@@ -327,12 +329,16 @@ public final class CliApplication implements AutoCloseable {
 
     public List<CliFileResult> hash(List<Path> inputs, EnumSet<FileHasher.Algorithm> algorithms, CliOutput output)
             throws CliException {
+        progress = output.progress();
+        List<Path> files = discover(inputs, output);
+        progress.phase("Hashing", files.size(), false);
         List<CliFileResult> results = new ArrayList<>();
-        for (Path file : discover(inputs, output)) {
+        for (int index = 0; index < files.size(); index++) {
+            Path file = files.get(index);
             CliFileResult result = new CliFileResult(file);
             try {
-                output.progress("Hashing", file);
-                result.hashes = hasher.hash(file, algorithms);
+                progress.file(index + 1, file);
+                result.hashes = hasher.hash(file, algorithms, progress::hashing);
                 result.status = CliFileResult.Status.HASHED;
             } catch (IOException exception) {
                 result.status = CliFileResult.Status.FAILED;
@@ -340,6 +346,7 @@ public final class CliApplication implements AutoCloseable {
             }
             results.add(result);
             output.emit(result);
+            progress.completed();
         }
         return results;
     }
@@ -379,6 +386,7 @@ public final class CliApplication implements AutoCloseable {
     private List<CliFileResult> identify(
             List<Path> inputs, CliOutput output, Refresh refresh, String purpose, boolean followLinks, boolean emitRows)
             throws CliException {
+        progress = output.progress();
         List<Path> files = discover(inputs, output, followLinks);
         List<Job> jobs = new ArrayList<>(files.size());
         boolean needsAniDB = false;
@@ -391,12 +399,14 @@ public final class CliApplication implements AutoCloseable {
             requireLogin(purpose);
         }
 
+        // identify has no later phase; everywhere else identification is the plan for what comes next.
+        progress.phase(emitRows ? "Identifying" : "Planning", files.size(), false);
         List<CliFileResult> results = new ArrayList<>();
         for (int index = 0; index < files.size(); index++) {
             CliFileResult result = new CliFileResult(files.get(index));
             results.add(result);
             try {
-                output.progress("Identifying", result.source);
+                progress.file(index + 1, result.source);
                 identify(result, jobs.get(index), refresh);
             } catch (CliException exception) {
                 // Nothing was sent for this file (no session), so it counts as not tried.
@@ -415,6 +425,7 @@ public final class CliApplication implements AutoCloseable {
             if (emitRows) {
                 output.emit(result);
             }
+            progress.completed();
         }
         return results;
     }
@@ -470,7 +481,7 @@ public final class CliApplication implements AutoCloseable {
                 throw new IOException("File size is less than 1 byte.");
             }
             long modifiedTime = Files.getLastModifiedTime(result.source).toMillis();
-            hashes = hasher.hash(result.source, configuredAlgorithms());
+            hashes = hasher.hash(result.source, configuredAlgorithms(), progress::hashing);
             applyHashes(job, hashes);
             job.fileSize = Files.size(result.source);
             job.fileModifiedTime = modifiedTime;
@@ -491,6 +502,7 @@ public final class CliApplication implements AutoCloseable {
         result.hashes = hashes;
 
         AniDBFileClient client = connection();
+        progress.waitingForAniDB(nextPermittedRequest());
         // A full refresh must resolve by hash; the cached file id is part of the stale identity.
         AniDBFileClient.FileLookup lookup =
                 refresh != Refresh.FULL && isIdentified(job) && job.anidbFile.getFileId() > 0
@@ -918,10 +930,12 @@ public final class CliApplication implements AutoCloseable {
     List<CliFileResult> applyPlan(
             List<CliFileResult> results, Predicate<CliFileResult> applicable, ApplyStep mylistStep, CliOutput output)
             throws CliException {
+        progress = output.progress();
         long total = results.stream().filter(applicable).count();
         if (total > 0) {
             output.notice("Plan validated. Applying " + total + " file" + (total == 1 ? "." : "s."));
         }
+        progress.phase("Applying", (int) total, true);
         int remaining = (int) total;
         for (int index = 0; index < results.size(); index++) {
             CliFileResult result = results.get(index);
@@ -930,6 +944,7 @@ public final class CliApplication implements AutoCloseable {
                 continue;
             }
             remaining--;
+            progress.file((int) total - remaining, result.source);
             boolean moves = canApplyMove(result);
             String stale = planNoLongerHolds(result, moves);
             if (stale != null) {
@@ -937,16 +952,23 @@ public final class CliApplication implements AutoCloseable {
                 result.status = CliFileResult.Status.SKIPPED;
                 result.message = stale;
                 output.emit(result);
+                progress.completed();
                 continue;
             }
-            if (mylistStep != null && !applyMylistStep(mylistStep, result, results, index, remaining, applicable)) {
-                output.emit(result);
-                continue;
+            if (mylistStep != null) {
+                progress.waitingForAniDB(nextPermittedRequest());
+                if (!applyMylistStep(mylistStep, result, results, index, remaining, applicable)) {
+                    output.emit(result);
+                    progress.completed();
+                    continue;
+                }
             }
             if (moves) {
+                progress.activity(result.source.getParent().equals(result.target.getParent()) ? "renaming" : "moving");
                 applyMove(result, output);
             }
             output.emit(result);
+            progress.completed();
         }
         return results;
     }
@@ -1432,7 +1454,7 @@ public final class CliApplication implements AutoCloseable {
             lock.close();
             throw exception;
         }
-        candidate.setRequestPacing(lock);
+        candidate.setRequestPacing(new ObservedPacing(lock));
         candidate.setLoginPromptEnabled(false);
         String apiKey = resolvedApiKey();
         candidate.set(username, password, apiKey);
@@ -1485,6 +1507,32 @@ public final class CliApplication implements AutoCloseable {
 
     void setSessionLockPath(Path path) {
         sessionLockPath = path;
+    }
+
+    /** When the next AniDB request may go out, for the progress line's countdown. */
+    private long nextPermittedRequest() {
+        AniDBSessionLock lock = sessionLock;
+        return lock == null ? 0 : lock.nextPermittedSendMillis();
+    }
+
+    /** The session lock's request pacing, observed so that each request sent shows on the progress line. */
+    private final class ObservedPacing implements AniDBRequestPacing {
+        private final AniDBRequestPacing pacing;
+
+        ObservedPacing(AniDBRequestPacing pacing) {
+            this.pacing = pacing;
+        }
+
+        @Override
+        public long nextPermittedSendMillis() {
+            return pacing.nextPermittedSendMillis();
+        }
+
+        @Override
+        public void recordSend(long nextPermittedSendMillis) {
+            pacing.recordSend(nextPermittedSendMillis);
+            progress.queryingAniDB();
+        }
     }
 
     private static int encrypt(AniDBFileClient candidate) throws IOException, AniDBException, CliException {

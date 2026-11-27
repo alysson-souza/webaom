@@ -178,6 +178,29 @@ class CliApplicationBatchTest {
         verify(client, never()).addToMylist(any(Job.class), any(), any());
     }
 
+    @Test
+    void aTerminalProgressLineShowsHashingAndTheAniDBQueryForTheCurrentFile() throws Exception {
+        Path file = mediaFile("ep07.mkv");
+        AniDBFileClient client = identifiedClient();
+        CliProgress progress = new CliProgress(new PrintWriter(err, true), true, () -> 120, System::currentTimeMillis);
+        CliOutput output = new CliOutput(
+                new PrintWriter(out, true),
+                new PrintWriter(err, true),
+                CliOutput.Format.JSONL,
+                false,
+                false,
+                CliStyle.plain(),
+                progress);
+
+        Cli.runFiles(
+                output, CliOutput.ResultView.IDENTIFY, () -> application(client).identify(List.of(file), output));
+
+        assertTrue(err.toString().contains("\rIdentifying 1/1 | ep07.mkv | hashing 100% ("), err.toString());
+        assertTrue(err.toString().contains("\rIdentifying 1/1 | ep07.mkv | querying AniDB"), err.toString());
+        assertTrue(err.toString().contains("1 file, 0 failed or unknown"), err.toString());
+        assertTrue(!out.toString().contains("\r"), out.toString());
+    }
+
     private static List<Long> lineCounts(List<String> snapshots) {
         return snapshots.stream().map(snapshot -> snapshot.lines().count()).toList();
     }

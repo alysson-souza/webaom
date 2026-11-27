@@ -105,10 +105,6 @@ final class CliStyle {
         return ansi(DIM, value, true);
     }
 
-    String progress(String value) {
-        return ansi(CYAN, value, true);
-    }
-
     String error(String value) {
         return ansi(RED, value, true);
     }

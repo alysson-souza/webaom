@@ -98,6 +98,21 @@ class CliTest {
     }
 
     @Test
+    void withoutATerminalProgressIsAPhaseLineNotALinePerFile() throws Exception {
+        Path inbox = Files.createDirectory(temporaryDirectory.resolve("progress inbox"));
+        Files.writeString(inbox.resolve("one.mkv"), "abc");
+        Files.writeString(inbox.resolve("two.mkv"), "def");
+        Path config = temporaryDirectory.resolve("progress-config");
+
+        Invocation invocation = invoke("hash", inbox.toString(), "--config", config.toString());
+
+        assertEquals(0, invocation.exitCode());
+        assertTrue(invocation.err().contains("Hashing 2 files."), invocation.err());
+        assertFalse(invocation.err().contains("one.mkv"), invocation.err());
+        assertFalse(invocation.err().contains("\r"), invocation.err());
+    }
+
+    @Test
     void jsonRemainsPlainWhenTerminalStylingIsForced() throws Exception {
         Path file = Files.writeString(temporaryDirectory.resolve("styled-json.mkv"), "abc");
         Path config = temporaryDirectory.resolve("styled-json-config");

@@ -108,6 +108,7 @@ public final class Cli implements Callable<Integer> {
     private boolean noColor;
 
     private boolean interactive;
+    private boolean stderrTerminal;
     private CliPrompt.Factory promptFactory = CliPrompt::open;
     private InputStream standardInput = System.in;
 
@@ -126,6 +127,9 @@ public final class Cli implements Callable<Integer> {
                 new PrintWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8), true),
                 new PrintWriter(new OutputStreamWriter(System.err, StandardCharsets.UTF_8), true),
                 terminalInteractive(),
+                CliPrompt::open,
+                System.in,
+                CliTerminal.stderrIsTerminal(),
                 args);
     }
 
@@ -138,12 +142,12 @@ public final class Cli implements Callable<Integer> {
     }
 
     static int execute(PrintWriter out, PrintWriter err, InputStream standardInput, String... args) {
-        return execute(out, err, false, CliPrompt::open, standardInput, args);
+        return execute(out, err, false, CliPrompt::open, standardInput, false, args);
     }
 
     static int execute(
             PrintWriter out, PrintWriter err, boolean interactive, CliPrompt.Factory promptFactory, String... args) {
-        return execute(out, err, interactive, promptFactory, System.in, args);
+        return execute(out, err, interactive, promptFactory, System.in, false, args);
     }
 
     private static int execute(
@@ -152,9 +156,11 @@ public final class Cli implements Callable<Integer> {
             boolean interactive,
             CliPrompt.Factory promptFactory,
             InputStream standardInput,
+            boolean stderrTerminal,
             String... args) {
         Cli root = new Cli();
         root.interactive = interactive;
+        root.stderrTerminal = stderrTerminal;
         root.promptFactory = promptFactory;
         root.standardInput = standardInput;
         CommandLine commandLine = new CommandLine(root);
@@ -252,13 +258,11 @@ public final class Cli implements Callable<Integer> {
 
     private CliOutput output(CommandSpec commandSpec) {
         Format format = commandSpec.userObject() instanceof FileCommand fileCommand ? fileCommand.format : Format.TABLE;
-        return new CliOutput(
-                commandSpec.commandLine().getOut(),
-                commandSpec.commandLine().getErr(),
-                format,
-                quiet,
-                verbose,
-                style());
+        PrintWriter err = commandSpec.commandLine().getErr();
+        CliProgress progress = quiet
+                ? CliProgress.disabled(err)
+                : new CliProgress(err, stderrTerminal, CliTerminal::stderrWidth, System::currentTimeMillis);
+        return new CliOutput(commandSpec.commandLine().getOut(), err, format, quiet, verbose, style(), progress);
     }
 
     private CliApplication open(boolean database) throws CliException {
@@ -332,15 +336,19 @@ public final class Cli implements Callable<Integer> {
      */
     static List<CliFileResult> runFiles(CliOutput output, CliOutput.ResultView view, FileRun run) throws CliException {
         output.beginResults(view);
+        CliProgress progress = output.progress().startTicking();
         List<CliFileResult> results;
         try {
             results = run.run();
         } catch (CliException exception) {
+            progress.close();
             List<CliFileResult> completed = exception.completedResults();
             if (completed != null) {
                 output.finishStoppedResults(completed);
             }
             throw exception;
+        } finally {
+            progress.close();
         }
         output.finishResults(results);
         return results;
