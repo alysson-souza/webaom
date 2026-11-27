@@ -376,6 +376,57 @@ class CliTest {
     }
 
     @Test
+    void unreadableSavedCredentialsBlockOnlyCommandsThatNeedAniDB() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                System.getenv("WEBAOM_USERNAME") == null && System.getenv("WEBAOM_PASSWORD") == null);
+        Path file = Files.writeString(temporaryDirectory.resolve("sample.mkv"), "abc");
+        Path config = temporaryDirectory.resolve("unreadable-credentials-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + temporaryDirectory.resolve("unreadable.sqlite"));
+        options.setBoolean(Options.BOOL_STORE_PASSWORD, true);
+        options.setString(Options.STR_USERNAME, "alice:NOTREADABLEUNDERANYKEY:");
+        assertTrue(options.saveToFileUnchecked());
+        try {
+            Invocation hash = invoke("hash", file.toString(), "--config", config.toString());
+            Invocation identify = invoke("identify", file.toString(), "--config", config.toString());
+
+            assertEquals(0, hash.exitCode());
+            assertEquals(4, identify.exitCode());
+            assertTrue(identify.err()
+                    .contains("Saved AniDB credentials can't be read on this machine (they were saved under a "
+                            + "different system or OS version). Run `" + LaunchedCommand.command("login")
+                            + "` to save them again."));
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
+    @Test
+    void credentialsSavedWithTheLegacyKeyAreSavedAgainWithTheNewKey() throws Exception {
+        Path config = temporaryDirectory.resolve("legacy-credentials-config");
+        Options options = new Options(config);
+        options.setBoolean(Options.BOOL_STORE_PASSWORD, true);
+        options.setString(Options.STR_USERNAME, epox.util.LegacyUserPassEncoding.encode("alice", "secret", "api-key"));
+        options.setString(Options.STR_HOST_URL, "api.example.test");
+        assertTrue(options.saveToFileUnchecked());
+        try {
+            assertEquals(
+                    0, invoke("config", "path", "--config", config.toString()).exitCode());
+
+            Options loaded = new Options(config);
+            assertTrue(loaded.loadFromFileQuietly());
+            epox.util.UserPass stored = new epox.util.UserPass(null, null, null);
+            stored.set(loaded.getString(Options.STR_USERNAME));
+            assertEquals("secret", stored.password);
+            assertEquals("api-key", stored.apiKey);
+            assertFalse(stored.decodedWithLegacyKey());
+            assertEquals("api.example.test", loaded.getString(Options.STR_HOST_URL));
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
+    @Test
     void unsupportedDatabaseUrlFailsWithoutDisclosingIt() {
         Path config = temporaryDirectory.resolve("unsupported-database-config");
         Options options = new Options(config);

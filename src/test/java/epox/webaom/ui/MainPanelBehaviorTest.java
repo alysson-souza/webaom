@@ -492,6 +492,30 @@ class MainPanelBehaviorTest {
     }
 
     @Test
+    void credentialsSavedWithTheLegacyKeyAreSavedAgainWithTheNewKeyOnLoad() throws Exception {
+        Path config = tempDir.resolve("config");
+        Options stored = new Options(config);
+        stored.setBoolean(Options.BOOL_STORE_PASSWORD, true);
+        stored.setString(Options.STR_USERNAME, epox.util.LegacyUserPassEncoding.encode("alice", "secret", null));
+        assertTrue(stored.saveToFileUnchecked());
+        Options options = new Options(config);
+        assertTrue(options.loadFromFileQuietly());
+        try {
+            panel.loadOptions(options);
+
+            assertEquals("secret", AppContext.userPass.password);
+            Options reloaded = new Options(config);
+            assertTrue(reloaded.loadFromFileQuietly());
+            epox.util.UserPass resaved = new epox.util.UserPass(null, null, null);
+            resaved.set(reloaded.getString(Options.STR_USERNAME));
+            assertEquals("secret", resaved.password);
+            assertFalse(resaved.decodedWithLegacyKey());
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
+    @Test
     void actionAndChangeHandlersUpdateExtensionsFiltersTitlesAndDatabaseState() throws Exception {
         JTextField extensionField = privateField(panel, "newExtensionTextField", JTextField.class);
         extensionField.setText("customvideo");

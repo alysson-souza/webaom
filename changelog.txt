@@ -24,6 +24,7 @@ Unreleased:
 *WebAOM now notices when a file was replaced by another one of the same size, by also checking when the file was last changed. Files from earlier versions are checked once more the next time the command line identifies, renames or adds them to MyList. The database is upgraded automatically, after which older WebAOM versions can no longer open it.
 *Command line: `mylist remove` always reads the file first and removes the MyList entry for what the file actually contains, so a replaced file can no longer remove another episode's entry.
 *Saving settings no longer undoes changes another WebAOM window or command saved in the meantime: only the settings you changed are written. If `rules edit` finds the rules were changed elsewhere while you were editing, it keeps your edited file and tells you where it is instead of overwriting them.
+*Your saved AniDB login no longer stops working after a system or kernel update. Logins saved by earlier versions are moved over automatically the first time they are read. If a saved login still can't be read, for example after copying your settings to another computer, commands that don't need AniDB keep working, and the ones that do tell you to run `login` again instead of saying you never logged in.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

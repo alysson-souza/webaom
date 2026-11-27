@@ -89,9 +89,7 @@ public final class CliApplication implements AutoCloseable {
             throw new CliException(
                     "Could not load WebAOM configuration: " + options.getFilePath(), CliExitCode.NEEDS_USER);
         }
-        AppContext.userPass.username = null;
-        AppContext.userPass.password = null;
-        AppContext.userPass.apiKey = null;
+        AppContext.userPass.clear();
 
         if (loaded) {
             AppContext.fileHandler.loadOptions(options);
@@ -99,6 +97,12 @@ public final class CliApplication implements AutoCloseable {
             String credentials = options.getString(Options.STR_USERNAME);
             if (credentials != null && !credentials.isBlank()) {
                 AppContext.userPass.set(credentials);
+                if (AppContext.userPass.decodedWithLegacyKey()) {
+                    // Stored with the key that changed with every OS update; store it again with the stable key.
+                    // A failed save changes nothing: the legacy key still reads it until the next attempt.
+                    options.setString(Options.STR_USERNAME, AppContext.userPass.get(true));
+                    options.saveToFileUnchecked();
+                }
             }
         } else {
             AppContext.fileHandler.loadDefaultExtensions();
@@ -406,12 +410,32 @@ public final class CliApplication implements AutoCloseable {
     }
 
     private void requireLogin(String purpose) throws CliException {
+        requireReadableStoredPassword();
         if (resolvedUsername() == null || resolvedPassword() == null) {
             throw new CliException(
                     "AniDB login required to " + purpose + ". Run `" + LaunchedCommand.command("login")
                             + "`, then repeat this command.",
                     CliExitCode.NEEDS_USER);
         }
+    }
+
+    /**
+     * Fails when the run would need the stored password and it can't be decrypted here. Without this, the user
+     * who did log in would be told to log in, with no reason given.
+     */
+    private void requireReadableStoredPassword() throws CliException {
+        if (storedPasswordUnreadable()) {
+            throw new CliException(
+                    UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login")), CliExitCode.NEEDS_USER);
+        }
+    }
+
+    private static final String UNREADABLE_CREDENTIALS_MESSAGE =
+            "Saved AniDB credentials can't be read on this machine (they were saved under a different system or "
+                    + "OS version). Run `%s` to save them again.";
+
+    private boolean storedPasswordUnreadable() {
+        return resolvedPassword() == null && AppContext.userPass.hasUnreadableStoredSecret();
     }
 
     private void identify(CliFileResult result, Job job, Refresh refresh)
@@ -1162,7 +1186,11 @@ public final class CliApplication implements AutoCloseable {
             }
         }
         String username = resolvedUsername();
-        if (username == null || resolvedPassword() == null) {
+        if (storedPasswordUnreadable()) {
+            output.printCheck(
+                    "Credentials", UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login")), false);
+            healthy = false;
+        } else if (username == null || resolvedPassword() == null) {
             output.printCheck(
                     "Credentials",
                     "missing (run `" + LaunchedCommand.command("login") + "` or set WEBAOM_USERNAME/WEBAOM_PASSWORD)",
@@ -1185,6 +1213,7 @@ public final class CliApplication implements AutoCloseable {
         if (connection != null) {
             return connection;
         }
+        requireReadableStoredPassword();
         String username = resolvedUsername();
         String password = resolvedPassword();
         if (username == null || password == null) {
