@@ -199,7 +199,9 @@ class CliOutputTest {
         String table = table(result, CliOutput.ResultView.IDENTIFY, CliStyle.plain());
 
         assertFalse(json.contains("\"anidb\""));
-        assertFalse(json.contains("444"));
+        // The stale file and MyList IDs must not surface as fields; the path itself may contain any digits.
+        assertFalse(json.contains("\"id\":444"), json);
+        assertFalse(json.contains("\"mylistId\":555"), json);
         assertFalse(table.contains("File ID"));
         assertFalse(table.contains("Anime:"));
     }
