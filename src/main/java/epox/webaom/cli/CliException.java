@@ -17,12 +17,14 @@
 package epox.webaom.cli;
 
 import java.nio.file.Path;
+import java.util.List;
 
 /** Expected command failure with a stable process exit code. */
 public final class CliException extends Exception {
     private final int exitCode;
     private final boolean error;
     private final Path linkedPath;
+    private final transient List<CliFileResult> completedResults;
 
     public CliException(String message, int exitCode) {
         this(message, exitCode, null, true, null);
@@ -40,11 +42,36 @@ public final class CliException extends Exception {
         return new CliException(message, exitCode, cause, true, linkedPath);
     }
 
+    /**
+     * A batch that stopped early: {@code reason} says why and sets the exit code, {@code completed} holds the
+     * results to report, and {@code notTried} counts the files the run never reached.
+     */
+    static CliException stopped(CliException reason, List<CliFileResult> completed, int notTried) {
+        String message = reason.getMessage();
+        if (notTried > 0) {
+            message +=
+                    System.lineSeparator() + notTried + (notTried == 1 ? " file was" : " files were") + " not tried.";
+        }
+        return new CliException(
+                message, reason.exitCode, reason.getCause(), reason.error, reason.linkedPath, List.copyOf(completed));
+    }
+
     private CliException(String message, int exitCode, Throwable cause, boolean error, Path linkedPath) {
+        this(message, exitCode, cause, error, linkedPath, null);
+    }
+
+    private CliException(
+            String message,
+            int exitCode,
+            Throwable cause,
+            boolean error,
+            Path linkedPath,
+            List<CliFileResult> completedResults) {
         super(message, cause);
         this.exitCode = exitCode;
         this.error = error;
         this.linkedPath = linkedPath;
+        this.completedResults = completedResults;
     }
 
     public int exitCode() {
@@ -57,5 +84,10 @@ public final class CliException extends Exception {
 
     Path linkedPath() {
         return linkedPath;
+    }
+
+    /** Results finished before a batch stopped, or null when the failure did not stop a batch. */
+    List<CliFileResult> completedResults() {
+        return completedResults;
     }
 }

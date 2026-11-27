@@ -17,12 +17,14 @@
 package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,6 +40,7 @@ import epox.webaom.data.Anime;
 import epox.webaom.data.Episode;
 import epox.webaom.data.Group;
 import epox.webaom.db.DatabaseManager;
+import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
 import java.io.PrintWriter;
 import java.nio.file.Files;
@@ -245,6 +248,52 @@ class CliApplicationMylistTest {
         assertEquals("Shelf", mylist.storage);
         assertEquals("BluRay", mylist.source);
         assertEquals("Loaned", mylist.other);
+    }
+
+    @Test
+    void banDuringMylistWritesStopsTheBatchAndKeepsCompletedOutcomes() throws Exception {
+        AniDBFileClient client = identifiedClient();
+        when(client.addOrEditMylistEntry(any(Job.class), any()))
+                .thenReturn(new AniDBFileClient.MylistAddOutcome(1, true, false))
+                .thenThrow(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+        List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"), mediaFile("c.mkv"), mediaFile("d.mkv"));
+
+        CliException stopped = assertThrows(CliException.class, () -> application(client)
+                .mylist(files, CliApplication.MylistAction.ADD, CliApplication.MylistOverrides.none(), silentOutput()));
+
+        assertEquals(5, stopped.exitCode());
+        assertTrue(stopped.getMessage().contains("2 files were not tried."));
+        verify(client, times(2)).addOrEditMylistEntry(any(Job.class), any());
+        List<CliFileResult> completed = stopped.completedResults();
+        assertEquals(2, completed.size());
+        assertEquals(CliFileResult.Status.MYLIST_ADDED, completed.get(0).status);
+        assertEquals(CliFileResult.Status.FAILED, completed.get(1).status);
+    }
+
+    @Test
+    void timeoutDuringMylistRemoveStopsTheBatchAsUnavailable() throws Exception {
+        AniDBFileClient client = identifiedClient(654);
+        when(client.removeFromMylist(anyInt(), anyString()))
+                .thenThrow(new AniDBException(AniDBException.ANIDB_UNREACHABLE, "timed out"));
+        List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"));
+
+        CliException stopped = assertThrows(CliException.class, () -> application(client)
+                .mylist(
+                        files,
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput()));
+
+        assertEquals(3, stopped.exitCode());
+        assertTrue(stopped.getMessage().contains("1 file was not tried."));
+        verify(client, times(1)).removeFromMylist(anyInt(), anyString());
+        CliFileResult inFlight = stopped.completedResults().getFirst();
+        assertEquals(CliFileResult.Status.FAILED, inFlight.status);
+        assertTrue(inFlight.message.contains("may or may not have been applied"));
+    }
+
+    private Path mediaFile(String name) throws Exception {
+        return Files.writeString(temporaryDirectory.resolve(name), "video content " + name);
     }
 
     private static CliOutput silentOutput() {

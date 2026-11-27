@@ -264,6 +264,24 @@ public final class Cli implements Callable<Integer> {
         return results.stream().anyMatch(CliFileResult::failed) ? CliExitCode.FAILED : CliExitCode.OK;
     }
 
+    /** A file command's work, which may stop early with the results it completed. */
+    @FunctionalInterface
+    interface FileRun {
+        List<CliFileResult> run() throws CliException;
+    }
+
+    static List<CliFileResult> runFiles(CliOutput output, CliOutput.ResultView view, FileRun run) throws CliException {
+        try {
+            return run.run();
+        } catch (CliException exception) {
+            List<CliFileResult> completed = exception.completedResults();
+            if (completed != null) {
+                output.printPartialResults(completed, view);
+            }
+            throw exception;
+        }
+    }
+
     public static final class VersionProvider implements CommandLine.IVersionProvider {
         @Override
         public String[] getVersion() {
@@ -309,8 +327,11 @@ public final class Cli implements Callable<Integer> {
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(true)) {
-                List<CliFileResult> results = application.identify(
-                        paths, output, refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE);
+                List<CliFileResult> results = runFiles(
+                        output,
+                        CliOutput.ResultView.IDENTIFY,
+                        () -> application.identify(
+                                paths, output, refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
                 output.printResults(results, CliOutput.ResultView.IDENTIFY);
                 return resultCode(results);
             }
@@ -349,13 +370,17 @@ public final class Cli implements Callable<Integer> {
                 override = RuleDocument.parse(Files.readString(rulesFile, StandardCharsets.UTF_8));
             }
             try (CliApplication application = root.open(true)) {
-                List<CliFileResult> results = application.rename(
-                        paths,
-                        move,
-                        apply,
-                        override,
+                RuleDocument rules = override;
+                List<CliFileResult> results = runFiles(
                         output,
-                        refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE);
+                        CliOutput.ResultView.RENAME_PREVIEW,
+                        () -> application.rename(
+                                paths,
+                                move,
+                                apply,
+                                rules,
+                                output,
+                                refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
                 output.printResults(results, CliOutput.ResultView.RENAME_PREVIEW);
                 if (!apply && format == Format.TABLE) {
                     long changes = results.stream()
@@ -436,7 +461,10 @@ public final class Cli implements Callable<Integer> {
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(true)) {
-                List<CliFileResult> results = application.mylist(paths, action(), overrides(), output);
+                List<CliFileResult> results = runFiles(
+                        output,
+                        CliOutput.ResultView.STANDARD,
+                        () -> application.mylist(paths, action(), overrides(), output));
                 output.printResults(results, CliOutput.ResultView.STANDARD);
                 return resultCode(results);
             }

@@ -9,6 +9,7 @@ Unreleased:
 *Files being hashed show a progress bar.
 *Right-click a column header to choose columns, or pick Reset Columns to return to the default layout.
 *Command line: exit codes now say why a run stopped. 3 means AniDB can't be reached right now, so try again later; 4 means something needs fixing first (login, settings, database, or an outdated WebAOM); 5 means AniDB has temporarily banned you, so wait before retrying. These cases used to exit with 1 or 2, so scripts that check for those need updating.
+*Command line: `mylist add` and `mylist remove` stop as soon as AniDB bans you or stops answering, instead of sending more requests that could extend the ban. Results for the files already done are still printed, and the message says how many files were left untouched.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

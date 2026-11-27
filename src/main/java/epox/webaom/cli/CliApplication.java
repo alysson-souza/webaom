@@ -337,18 +337,23 @@ public final class CliApplication implements AutoCloseable {
      */
     public List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh) throws CliException {
         List<CliFileResult> results = new ArrayList<>();
-        for (Path file : discover(inputs)) {
-            CliFileResult result = new CliFileResult(file);
+        List<Path> files = discover(inputs);
+        for (int index = 0; index < files.size(); index++) {
+            CliFileResult result = new CliFileResult(files.get(index));
             results.add(result);
             try {
-                output.progress("Identifying", file);
+                output.progress("Identifying", result.source);
                 identify(result, refresh);
             } catch (CliException exception) {
-                throw exception;
+                // Nothing was sent for this file (no login), so it counts as not tried.
+                results.removeLast();
+                throw CliException.stopped(exception, results, files.size() - index);
             } catch (AniDBException exception) {
                 // Connection-level failures (ban, dead session, timeouts) are fatal for the whole
                 // batch; keeping on querying AniDB per file would violate its flood policy.
-                throw anidbFailure(exception);
+                result.status = CliFileResult.Status.FAILED;
+                result.message = usefulMessage(exception);
+                throw CliException.stopped(anidbFailure(exception), results, files.size() - index - 1);
             } catch (Exception exception) {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);
@@ -808,7 +813,8 @@ public final class CliApplication implements AutoCloseable {
             connection();
         }
         Mylist defaults = mylistDefaults(overrides);
-        for (CliFileResult result : results) {
+        for (int index = 0; index < results.size(); index++) {
+            CliFileResult result = results.get(index);
             if (!canContinueAfterIdentify(result, action == MylistAction.STATUS)) {
                 continue;
             }
@@ -856,6 +862,16 @@ public final class CliApplication implements AutoCloseable {
                         }
                     }
                 }
+            } catch (AniDBException exception) {
+                // Same flood rule as identification: after a ban or a lost connection, every further
+                // write would only extend the ban or sit through its own retries.
+                result.status = CliFileResult.Status.FAILED;
+                result.message = usefulMessage(exception);
+                if (exception.is(AniDBException.ANIDB_UNREACHABLE)) {
+                    result.message += " AniDB did not reply, so this MyList change may or may not have been applied.";
+                }
+                throw CliException.stopped(
+                        anidbFailure(exception), results.subList(0, index + 1), results.size() - index - 1);
             } catch (Exception exception) {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);

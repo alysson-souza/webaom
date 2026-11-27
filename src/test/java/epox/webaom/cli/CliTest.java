@@ -694,6 +694,32 @@ class CliTest {
         assertTrue(invocation.err().contains("Could not save the WebAOM configuration"));
     }
 
+    @Test
+    void aRunThatStopsEarlyStillWritesItsCompletedResultsAsOneJsonArray() {
+        Path done = temporaryDirectory.resolve("done.mkv").toAbsolutePath();
+        CliFileResult completed = new CliFileResult(done);
+        completed.status = CliFileResult.Status.MYLIST_ADDED;
+        StringWriter out = new StringWriter();
+        CliOutput output = new CliOutput(
+                new PrintWriter(out, true),
+                new PrintWriter(new StringWriter(), true),
+                CliOutput.Format.JSON,
+                false,
+                false);
+        CliException stop = CliException.stopped(new CliException("banned", 5), List.of(completed), 3);
+
+        CliException thrown = org.junit.jupiter.api.Assertions.assertThrows(
+                CliException.class,
+                () -> Cli.runFiles(output, CliOutput.ResultView.STANDARD, () -> {
+                    throw stop;
+                }));
+
+        assertEquals(5, thrown.exitCode());
+        assertTrue(out.toString().startsWith("[{"));
+        assertTrue(out.toString().trim().endsWith("}]"));
+        assertTrue(out.toString().contains("\"status\":\"mylist_added\""));
+    }
+
     private static Invocation invoke(String... arguments) {
         StringWriter outBuffer = new StringWriter();
         StringWriter errBuffer = new StringWriter();

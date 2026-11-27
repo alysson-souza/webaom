@@ -98,6 +98,17 @@ public final class CliOutput {
         out.flush();
     }
 
+    /**
+     * Writes the results a run completed before it stopped early. Structured formats always get a valid
+     * document, even an empty one; a table with no rows prints nothing, leaving the reason on stderr.
+     */
+    public void printPartialResults(List<CliFileResult> results, ResultView view) {
+        if (format == Format.TABLE && results.isEmpty()) {
+            return;
+        }
+        printResults(results, view);
+    }
+
     public void printText(String text) {
         String safeText = style.text(text);
         out.print(safeText);
