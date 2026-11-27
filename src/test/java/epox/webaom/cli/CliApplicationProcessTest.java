@@ -313,6 +313,36 @@ class CliApplicationProcessTest {
     }
 
     @Test
+    void theProgressLineStaysOffTheScreenWhileThePromptWaits() throws Exception {
+        Path source = cachedFile("episode.mkv", 0);
+        CliProgress progress = new CliProgress(new PrintWriter(err, true), true, () -> 120, System::currentTimeMillis);
+        CliOutput output = new CliOutput(
+                new PrintWriter(out, true),
+                new PrintWriter(err, true),
+                CliOutput.Format.TABLE,
+                false,
+                false,
+                CliStyle.plain(),
+                progress);
+        output.beginResults(CliOutput.ResultView.PROCESS);
+        List<String> screenAtQuestion = new ArrayList<>();
+        List<String> drawnWhileAsking = new ArrayList<>();
+
+        application(rules("renamed", null), loggedInClient())
+                .process(List.of(source), settings(CliApplication.ProcessMode.CONFIRM), output, question -> {
+                    screenAtQuestion.add(err.toString());
+                    int before = err.getBuffer().length();
+                    // The once-a-second redraw, which would write over the question and the answer being typed.
+                    progress.tick();
+                    drawnWhileAsking.add(err.getBuffer().substring(before));
+                    return false;
+                });
+
+        assertTrue(screenAtQuestion.getFirst().endsWith(System.lineSeparator()), screenAtQuestion.getFirst());
+        assertEquals(List.of(""), drawnWhileAsking);
+    }
+
+    @Test
     void ctrlCAtThePromptCancelsWithNothingApplied() throws Exception {
         Path source = cachedFile("episode.mkv", 0);
         AniDBFileClient client = loggedInClient();

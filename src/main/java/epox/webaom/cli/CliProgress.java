@@ -128,6 +128,18 @@ final class CliProgress implements AutoCloseable {
         }
     }
 
+    /**
+     * Ends the current phase and takes its line off the screen until the next phase starts, so that nothing is
+     * drawn over a question while it waits for an answer.
+     */
+    synchronized void endPhase() {
+        if (!enabled || closed) {
+            return;
+        }
+        clearLine();
+        phase = null;
+    }
+
     /** Moves to the file at {@code position} (counting from 1) in the current phase. */
     synchronized void file(int position, Path file) {
         if (!enabled || closed) {

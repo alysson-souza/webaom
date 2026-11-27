@@ -763,6 +763,9 @@ public final class CliApplication implements AutoCloseable {
         for (CliFileResult result : results) {
             planSteps(result, settings);
         }
+        // Planning is over. Its line would otherwise be drawn again under the plan and, once a second, over the
+        // question that follows it on a terminal.
+        progress.endPhase();
         if (collision) {
             output.notice("Two or more files would end up at the same path, so nothing was applied. Change the "
                     + "rules so that each file gets its own name, then run again.");
