@@ -180,7 +180,18 @@ public final class Cli implements Callable<Integer> {
                             "Try '" + exception.getCommandLine().getCommandName() + " --help' for more information."));
             return CliExitCode.USAGE;
         });
-        return commandLine.execute(args);
+        int exitCode = commandLine.execute(args);
+        // PrintWriter records write errors instead of throwing them, so a report lost to a full disk or a
+        // closed pipe would otherwise still exit 0.
+        out.flush();
+        if (out.checkError()) {
+            err.println(handlerStyle.error("Error:") + " Could not write results to standard output. Changes this "
+                    + "command already applied did take effect.");
+            err.flush();
+            // A stop code (3, 4, 5, 130) already says more than "the report was lost".
+            return exitCode == CliExitCode.OK || exitCode == CliExitCode.FAILED ? CliExitCode.NEEDS_USER : exitCode;
+        }
+        return exitCode;
     }
 
     private static CliStyle styleFromArguments(boolean interactive, String... args) {

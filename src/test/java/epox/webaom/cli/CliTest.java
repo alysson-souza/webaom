@@ -720,6 +720,33 @@ class CliTest {
         assertTrue(out.toString().contains("\"status\":\"mylist_added\""));
     }
 
+    @Test
+    void aReportThatCannotBeWrittenFailsTheRunAndSaysAppliedChangesStand() throws Exception {
+        Path file = Files.writeString(temporaryDirectory.resolve("lost-report.mkv"), "abc");
+        Path config = temporaryDirectory.resolve("lost-report-config");
+        java.io.OutputStream full = new java.io.OutputStream() {
+            @Override
+            public void write(int value) throws java.io.IOException {
+                throw new java.io.IOException("No space left on device");
+            }
+        };
+        StringWriter errBuffer = new StringWriter();
+
+        int exitCode = Cli.execute(
+                new PrintWriter(new java.io.OutputStreamWriter(full, java.nio.charset.StandardCharsets.UTF_8), true),
+                new PrintWriter(errBuffer, true),
+                "hash",
+                file.toString(),
+                "--config",
+                config.toString(),
+                "--format",
+                "json");
+
+        assertEquals(4, exitCode);
+        assertTrue(errBuffer.toString().contains("Could not write results to standard output"));
+        assertTrue(errBuffer.toString().contains("did take effect"));
+    }
+
     private static Invocation invoke(String... arguments) {
         StringWriter outBuffer = new StringWriter();
         StringWriter errBuffer = new StringWriter();
