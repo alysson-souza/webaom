@@ -206,6 +206,7 @@ class CliApplicationRenameCharacterizationTest {
         Job job = new Job(source.toFile(), Job.FINISHED);
         job.ed2kHash = "cached-ed2k";
         job.fileSize = source.toFile().length();
+        job.fileModifiedTime = source.toFile().lastModified();
         AniDBFile file = new AniDBFile(100);
         file.setExtension("mkv");
         file.setDefaultName("episode");

@@ -526,7 +526,8 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "remove",
-            description = "Remove each file's MyList entry; the files themselves are untouched.",
+            description = "Hash each file and remove the MyList entry AniDB has for that content; the files "
+                    + "themselves are untouched.",
             mixinStandardHelpOptions = true)
     static final class MylistRemoveCommand extends MylistFileCommand {
         @Override

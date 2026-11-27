@@ -276,6 +276,53 @@ class CliApplicationMylistTest {
     }
 
     @Test
+    void removeHashesTheFileAndRemovesTheEntryAniDBHasForThatHash() throws Exception {
+        // The cached identification still looks current, but a same-size replacement can keep the old time;
+        // removing the wrong entry can't be undone, so remove never trusts the cached file id.
+        Path file = mediaFile();
+        storedIdentification(321);
+        AniDBFileClient client = identifiedClient(654);
+        when(client.removeFromMylist(654, "episode.mkv")).thenReturn(true);
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(file),
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.MYLIST_REMOVED, result.status);
+        assertEquals(ed2k(file), result.job.ed2kHash);
+        verify(client).lookupFile(eq(Files.size(file)), eq(ed2k(file)), anyString());
+        verify(client, never()).lookupFile(anyInt(), anyString());
+        verify(client).removeFromMylist(654, "episode.mkv");
+        verify(client, never()).removeFromMylist(eq(321), anyString());
+    }
+
+    @Test
+    void addRehashesAJobStoredWithoutAModificationTimeAndLooksItUpByTheNewHash() throws Exception {
+        Path file = mediaFile();
+        storedIdentification(321, false);
+        AniDBFileClient client = identifiedClient();
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(98765, Result.CREATED));
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(file),
+                        CliApplication.MylistAction.ADD,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.MYLIST_ADDED, result.status);
+        assertEquals(ed2k(file), result.job.ed2kHash);
+        assertEquals(file.toFile().lastModified(), result.job.fileModifiedTime);
+        verify(client).lookupFile(eq(Files.size(file)), eq(ed2k(file)), anyString());
+        verify(client, never()).lookupFile(anyInt(), anyString());
+    }
+
+    @Test
     void failedRemoveUsesTheCurrentConnectionError() throws Exception {
         AniDBFileClient client = identifiedClient(654);
         when(client.removeFromMylist(654, "episode.mkv")).thenReturn(false);
@@ -359,6 +406,12 @@ class CliApplicationMylistTest {
         assertTrue(inFlight.message.contains("may or may not have been applied"));
     }
 
+    private static String ed2k(Path file) throws Exception {
+        return new FileHasher()
+                .hash(file, java.util.EnumSet.of(FileHasher.Algorithm.ED2K))
+                .get(FileHasher.Algorithm.ED2K);
+    }
+
     private static AniDBFileClient.MylistAddOutcome outcome(int listEntryId, Result result) {
         return new AniDBFileClient.MylistAddOutcome(listEntryId, result);
     }
@@ -419,8 +472,17 @@ class CliApplicationMylistTest {
 
     /** Makes the database return a complete stored identification for any file the job list loads. */
     private static void storedIdentification(int mylistEntryId) {
+        storedIdentification(mylistEntryId, true);
+    }
+
+    /**
+     * Like {@link #storedIdentification(int)}; {@code withModifiedTime} false stands for a job stored before the
+     * database kept modification times.
+     */
+    private static void storedIdentification(int mylistEntryId, boolean withModifiedTime) {
         when(AppContext.databaseManager.getJob(any(Job.class), eq(false))).thenAnswer(invocation -> {
             Job job = invocation.getArgument(0);
+            job.fileModifiedTime = withModifiedTime ? job.currentFile.lastModified() : 0;
             AniDBFile file = new AniDBFile(4242);
             file.setFileId(4242);
             file.setAnime(new Anime(10));

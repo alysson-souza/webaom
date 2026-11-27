@@ -258,6 +258,49 @@ class SQLiteDatabaseManagerCrudTest {
     }
 
     @Test
+    void jobLookupByPathTreatsAChangedModificationTimeAsStale() throws Exception {
+        File mediaFile = createMediaFile("timed.mkv");
+        persistFileDependencies();
+        Job stored = job(mediaFile, "timed-hash");
+        stored.fileModifiedTime = mediaFile.lastModified();
+        assertTrue(manager.update(0, stored, DatabaseManager.INDEX_JOB));
+
+        Job current = new Job(mediaFile, Job.HASHWAIT);
+        assertEquals(Job.HASHWAIT, manager.getJob(current, false));
+        assertEquals(mediaFile.lastModified(), current.fileModifiedTime);
+
+        // Same path and size, different time: a replacement the stored hashes don't describe.
+        Files.setLastModifiedTime(
+                mediaFile.toPath(), java.nio.file.attribute.FileTime.fromMillis(mediaFile.lastModified() - 60_000));
+        Job replaced = new Job(mediaFile, Job.HASHWAIT);
+        assertEquals(-1, manager.getJob(replaced, false));
+        assertNull(replaced.ed2kHash);
+    }
+
+    @Test
+    void aJobStoredWithoutAModificationTimeIsFoundWithTheTimeUnknown() throws Exception {
+        File mediaFile = createMediaFile("legacy.mkv");
+        persistFileDependencies();
+        Job stored = job(mediaFile, "legacy-hash");
+        stored.fileModifiedTime = 0;
+        assertTrue(manager.update(0, stored, DatabaseManager.INDEX_JOB));
+
+        Job lookup = new Job(mediaFile, Job.HASHWAIT);
+        assertEquals(Job.HASHWAIT, manager.getJob(lookup, false));
+        assertEquals("legacy-hash", lookup.ed2kHash);
+        assertEquals(0, lookup.fileModifiedTime);
+
+        // Once a re-hash stores the time for new content at the same path, that row wins over the old one.
+        Job rehashed = job(mediaFile, "rehashed-hash");
+        rehashed.fileModifiedTime = mediaFile.lastModified();
+        assertTrue(manager.update(0, rehashed, DatabaseManager.INDEX_JOB));
+        Job next = new Job(mediaFile, Job.HASHWAIT);
+        assertEquals(Job.HASHWAIT, manager.getJob(next, false));
+        assertEquals("rehashed-hash", next.ed2kHash);
+        assertEquals(mediaFile.lastModified(), next.fileModifiedTime);
+    }
+
+    @Test
     void visibilityUpdateCanHideOneViewOrDeleteThePersistentJob() throws Exception {
         File mediaFile = createMediaFile("visibility.mkv");
         persistFileDependencies();
@@ -313,7 +356,7 @@ class SQLiteDatabaseManagerCrudTest {
         assertEquals("NULL", manager.quoteString(null));
         assertEquals("", manager.escape(null));
         assertEquals("O''Brien", manager.escape("O'Brien"));
-        assertEquals(8, manager.supportedSchemaVersion());
+        assertEquals(9, manager.supportedSchemaVersion());
         assertTrue(manager.transactionalSchemaChanges());
         assertTrue(DatabaseManagerFactory.getEmbeddedConnectionString().startsWith("jdbc:sqlite:"));
     }

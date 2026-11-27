@@ -80,6 +80,13 @@ public class Job {
     public int fileIdOverride = 0;
     public boolean isFresh = true;
     public long fileSize;
+    /**
+     * The file's modification time, in epoch milliseconds, when its hashes were taken; 0 when unknown, as for
+     * a job stored before the database kept it. Together with {@link #fileSize} it tells whether the stored
+     * hashes still describe the file on disk.
+     */
+    public long fileModifiedTime;
+
     public File currentFile;
     public File targetFile;
     public AniDBFile anidbFile;

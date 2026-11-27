@@ -97,6 +97,7 @@ class DiskIOManagerCharacterizationTest {
         assertEquals(Job.IDENTWAIT, job.getStatus());
         assertEquals(1f, job.hashProgress);
         assertEquals(ed2k(content), job.ed2kHash);
+        assertEquals(source.lastModified(), job.fileModifiedTime);
         assertNotNull(job.md5Hash);
         assertNotNull(job.sha1Hash);
         assertNotNull(job.tthHash);

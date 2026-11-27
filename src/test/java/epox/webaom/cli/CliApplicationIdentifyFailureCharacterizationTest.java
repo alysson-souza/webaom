@@ -123,6 +123,7 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         Path source = Files.writeString(tempDirectory.resolve("timeout.mkv"), "video");
         Job job = new Job(source.toFile(), Job.FINISHED);
         job.fileSize = Files.size(source);
+        job.fileModifiedTime = Files.getLastModifiedTime(source).toMillis();
         job.ed2kHash = "cached-hash";
         when(jobs.add(source.toFile())).thenReturn(job);
         AniDBFileClient client = connectedClient();
@@ -141,6 +142,7 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         Path source = Files.writeString(tempDirectory.resolve("banned.mkv"), "video");
         Job job = new Job(source.toFile(), Job.FINISHED);
         job.fileSize = Files.size(source);
+        job.fileModifiedTime = Files.getLastModifiedTime(source).toMillis();
         job.ed2kHash = "cached-hash";
         when(jobs.add(source.toFile())).thenReturn(job);
         AniDBFileClient client = connectedClient();
@@ -159,6 +161,7 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         Path source = Files.writeString(tempDirectory.resolve("unknown.mkv"), "video");
         Job job = new Job(source.toFile(), Job.FINISHED);
         job.fileSize = Files.size(source);
+        job.fileModifiedTime = Files.getLastModifiedTime(source).toMillis();
         job.ed2kHash = "cached-hash";
         job.mylistId = 77;
         AniDBFile cachedFile = new AniDBFile(55);
@@ -191,6 +194,7 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         Path source = Files.writeString(tempDirectory.resolve("stale-unknown.mkv"), "video");
         Job job = new Job(source.toFile(), Job.UNKNOWN);
         job.fileSize = Files.size(source);
+        job.fileModifiedTime = Files.getLastModifiedTime(source).toMillis();
         job.ed2kHash = "cached-hash";
         AniDBFile staleFile = new AniDBFile(55);
         staleFile.setFileId(55);
@@ -303,6 +307,53 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         verify(client, never()).connect();
     }
 
+    @Test
+    void aJobStoredWithoutAModificationTimeIsRehashedOnceAndKeptWhenTheContentMatches() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        Path source = Files.writeString(tempDirectory.resolve("legacy.mkv"), "video");
+        Job job = completeCachedJob(source);
+        job.ed2kHash = ed2k(source);
+        job.fileModifiedTime = 0; // stored before the database kept modification times
+        when(databaseManager.update(0, job, DatabaseManager.INDEX_JOB)).thenReturn(true);
+        AniDBFileClient client = connectedClient();
+
+        CliFileResult result =
+                application(client).identify(List.of(source), silentOutput()).getFirst();
+
+        assertEquals(CliFileResult.Status.IDENTIFIED, result.status, result.message);
+        assertEquals(55, job.anidbFile.getFileId());
+        assertEquals(Files.getLastModifiedTime(source).toMillis(), job.fileModifiedTime);
+        verify(databaseManager).update(0, job, DatabaseManager.INDEX_JOB);
+        verify(client, never()).connect();
+    }
+
+    @Test
+    void aSameSizeReplacementIsLookedUpByItsNewHashNotTheCachedFileId() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("current.mkv"), "episode B");
+        Job job = completeCachedJob(source);
+        job.mylistId = 77;
+        job.fileModifiedTime -= 60_000; // the time stored for episode A, which used to be at this path
+        AniDBFileClient client = connectedClient();
+        when(client.lookupFile(eq(job.fileSize), eq(ed2k(source)), anyString()))
+                .thenReturn(new AniDBFileClient.FileLookup(null, true, "No such file"));
+
+        CliFileResult result =
+                application(client).identify(List.of(source), silentOutput()).getFirst();
+
+        assertEquals(CliFileResult.Status.UNKNOWN, result.status, result.message);
+        assertEquals(ed2k(source), job.ed2kHash);
+        assertNull(job.anidbFile);
+        assertEquals(0, job.mylistId);
+        verify(client, never()).lookupFile(anyInt(), anyString());
+    }
+
+    private static String ed2k(Path source) throws Exception {
+        return new FileHasher()
+                .hash(source, java.util.EnumSet.of(FileHasher.Algorithm.ED2K))
+                .get(FileHasher.Algorithm.ED2K);
+    }
+
     private Job completeCachedJob(Path source) throws Exception {
         Job job = cachedIdentifiedJob(source);
         job.anidbFile.setAnime(new Anime(1));
@@ -313,6 +364,7 @@ class CliApplicationIdentifyFailureCharacterizationTest {
     private Job cachedIdentifiedJob(Path source) throws Exception {
         Job job = new Job(source.toFile(), Job.FINISHED);
         job.fileSize = Files.size(source);
+        job.fileModifiedTime = Files.getLastModifiedTime(source).toMillis();
         job.ed2kHash = "cached-hash";
         AniDBFile cachedFile = new AniDBFile(55);
         cachedFile.setFileId(55);

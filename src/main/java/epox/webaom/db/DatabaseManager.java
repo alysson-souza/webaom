@@ -33,6 +33,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -62,7 +63,7 @@ public abstract class DatabaseManager {
             "select d.name,j.name,j.status,j.jobs_visible,j.alt_visible,j.orig,j.ed2k,j.md5,j.sha1,j.tth,"
                     + "j.crc32,j.size,j.did,j.uid,j.lid,j.avxml,f.fid,f.aid,f.eid,f.gid,f.def_name,f.state,f.size,"
                     + "f.ed2k,f.md5,f.sha1,f.crc32,f.dublang,f.sublang,f.quality,f.ripsource,f.audio,f.video,"
-                    + "f.resolution,f.ext,f.len,e.eid,e.number,e.english,e.romaji,e.kanji,j.remote_uri "
+                    + "f.resolution,f.ext,f.len,e.eid,e.number,e.english,e.romaji,e.kanji,j.remote_uri,j.mtime "
                     + "from dtb d,jtb j,ftb f,etb e where d.did=j.did and j.fid=f.fid and f.eid=e.eid"
                     + " and (j.jobs_visible<>0 or j.alt_visible<>0)";
 
@@ -252,7 +253,7 @@ public abstract class DatabaseManager {
             updateStatements[INDEX_GROUP] = connection.prepareStatement("update gtb set name=?,short=? where gid=?");
             updateStatements[INDEX_JOB] = connection.prepareStatement(
                     "update jtb set name=?,did=?,status=?,jobs_visible=?,alt_visible=?,md5=?,sha1=?,tth=?,crc32=?,"
-                            + "fid=?,lid=?,avxml=?,remote_uri=? where size=? and ed2k=?");
+                            + "fid=?,lid=?,avxml=?,remote_uri=?,mtime=? where size=? and ed2k=?");
 
             insertStatements = new PreparedStatement[INDEX_COUNT];
             insertStatements[INDEX_ANIME] = connection.prepareStatement(
@@ -267,7 +268,7 @@ public abstract class DatabaseManager {
                     connection.prepareStatement("insert into gtb (name,short,gid) values (?,?,?)");
             insertStatements[INDEX_JOB] = connection.prepareStatement(
                     "insert into jtb (name,did,status,jobs_visible,alt_visible,md5,sha1,tth,crc32,fid,lid,avxml,"
-                            + "remote_uri,size,ed2k,orig,uid) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)");
+                            + "remote_uri,mtime,size,ed2k,orig,uid) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)");
 
             isInitialized = true;
             log("SQL statements prepared successfully");
@@ -639,10 +640,15 @@ public abstract class DatabaseManager {
                                 + quoteString(job.ed2kHash),
                         false);
             } else {
+                // The stored hashes describe the file only while its size and modification time are unchanged.
+                // A row stored before the time was kept has none; it is returned with the time unknown, after
+                // any row whose time matches, and the caller decides whether to re-hash.
                 int directoryId = getDirectoryId(job.currentFile.getParent());
                 rs = query(
                         SQL_JOB_QUERY + " and j.size=" + job.currentFile.length() + " and j.name="
-                                + quoteString(job.currentFile.getName()) + " and j.did=" + directoryId,
+                                + quoteString(job.currentFile.getName()) + " and j.did=" + directoryId
+                                + " and (j.mtime is null or j.mtime=" + job.currentFile.lastModified() + ")"
+                                + " order by case when j.mtime is null then 1 else 0 end",
                         false);
             }
             if (rs != null && rs.next()) {
@@ -731,6 +737,7 @@ public abstract class DatabaseManager {
         job.tthHash = rs.getString(colIndex++);
         job.crc32Hash = rs.getString(colIndex++);
         job.fileSize = rs.getLong(colIndex++);
+        job.fileModifiedTime = rs.getLong("mtime");
         job.directoryId = rs.getInt(colIndex++);
         colIndex++; // skip user id field
         job.mylistId = rs.getInt(colIndex++);
@@ -895,6 +902,11 @@ public abstract class DatabaseManager {
             ps.setString(paramIndex++, job.avFileInfo == null ? null : job.avFileInfo.m_xml);
             URI remoteUri = job.getRemoteUri();
             ps.setString(paramIndex++, remoteUri == null ? null : remoteUri.toASCIIString());
+            if (job.fileModifiedTime > 0) {
+                ps.setLong(paramIndex++, job.fileModifiedTime);
+            } else {
+                ps.setNull(paramIndex++, Types.BIGINT);
+            }
             ps.setLong(paramIndex++, getPersistentJobSize(job));
             ps.setString(paramIndex++, job.ed2kHash);
             if (isInsert) {

@@ -36,7 +36,7 @@ class SQLiteDatabaseManagerMigrationTest {
     Path tempDir;
 
     @Test
-    void initialize_existingV6Database_migratesToV8AndBackfillsVisibility() throws Exception {
+    void initialize_existingV6Database_migratesToV9AndBackfillsVisibility() throws Exception {
         Path dbPath = tempDir.resolve("migrate-v6.sqlite");
         createLegacyV6Database(dbPath);
 
@@ -48,14 +48,15 @@ class SQLiteDatabaseManagerMigrationTest {
                 Statement statement = connection.createStatement()) {
             try (ResultSet rs = statement.executeQuery("select ver from vtb")) {
                 assertTrue(rs.next());
-                assertEquals(8, rs.getInt(1));
+                assertEquals(9, rs.getInt(1));
             }
             try (ResultSet rs = statement.executeQuery(
-                    "select jobs_visible, alt_visible, remote_uri from jtb where ed2k='hash-v6'")) {
+                    "select jobs_visible, alt_visible, remote_uri, mtime from jtb where ed2k='hash-v6'")) {
                 assertTrue(rs.next());
                 assertEquals(1, rs.getInt(1));
                 assertEquals(1, rs.getInt(2));
                 assertNull(rs.getString(3));
+                assertNull(rs.getObject(4), "A job stored before v9 has no modification time");
             }
         }
     }
@@ -105,7 +106,7 @@ class SQLiteDatabaseManagerMigrationTest {
                 Statement statement = connection.createStatement();
                 ResultSet rs = statement.executeQuery("select ver from vtb")) {
             assertTrue(rs.next());
-            assertEquals(8, rs.getInt(1));
+            assertEquals(9, rs.getInt(1));
         }
     }
 
@@ -129,18 +130,18 @@ class SQLiteDatabaseManagerMigrationTest {
     @Test
     void initialize_existingFutureVersionDatabase_rejectsInitializationAndWarns() throws Exception {
         Path dbPath = tempDir.resolve("future-version.sqlite");
-        createFutureVersionDatabase(dbPath, 9);
+        createFutureVersionDatabase(dbPath, 10);
 
         CapturingSQLiteDatabaseManager manager = new CapturingSQLiteDatabaseManager();
         assertFalse(manager.initialize("jdbc:sqlite:" + dbPath));
-        assertEquals(9, manager.warnedDetectedVersion);
-        assertEquals(8, manager.warnedSupportedVersion);
+        assertEquals(10, manager.warnedDetectedVersion);
+        assertEquals(9, manager.warnedSupportedVersion);
 
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                 Statement statement = connection.createStatement();
                 ResultSet rs = statement.executeQuery("select ver from vtb")) {
             assertTrue(rs.next());
-            assertEquals(9, rs.getInt(1));
+            assertEquals(10, rs.getInt(1));
         }
     }
 

@@ -315,6 +315,7 @@ public class DiskIOManager implements Runnable {
         private void hashFile() throws IOException {
             File file = job.getFile();
             job.fileSize = file.length();
+            job.fileModifiedTime = file.lastModified();
             job.hashProgress = 0f;
 
             if (job.fileSize < 1) {

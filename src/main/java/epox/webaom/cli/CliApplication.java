@@ -339,9 +339,10 @@ public final class CliApplication implements AutoCloseable {
     /**
      * Identifies files, discarding as much of any cached identification as {@code refresh} asks for.
      *
-     * <p>A cached job is only reused when its stored size matches the file currently on disk, so a
-     * replaced file is normally re-hashed automatically. {@link Refresh#FULL} covers the residual
-     * case of a replacement that happens to have exactly the same size.
+     * <p>A cached job is only reused while its stored size and modification time match the file on disk, so
+     * a replaced file is re-hashed automatically. A job stored before WebAOM kept the time is re-hashed once
+     * and the time stored with it. {@link Refresh#FULL} covers a replacement that kept both the size and the
+     * time of the file it replaced.
      */
     public List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh) throws CliException {
         return identify(inputs, output, refresh, "identify these files");
@@ -405,22 +406,39 @@ public final class CliApplication implements AutoCloseable {
             throw new IOException("File is already queued.");
         }
         result.job = job;
-        if (refresh == Refresh.NONE && isCacheHit(job)) {
+        Map<FileHasher.Algorithm, String> hashes = jobHashes(job);
+        String storedEd2k = hashes.get(FileHasher.Algorithm.ED2K);
+        // Re-hash on a full refresh: reusing the cached hash would re-confirm the very identity being
+        // re-checked. Re-hash too when the stored hashes may not describe the file on disk any more.
+        boolean rehash = refresh == Refresh.FULL || storedEd2k == null || !matchesFileOnDisk(job, result.source);
+        if (!rehash && refresh == Refresh.NONE && isCacheHit(job)) {
             result.status = CliFileResult.Status.IDENTIFIED;
-            result.hashes = jobHashes(job);
+            result.hashes = hashes;
             return;
         }
 
-        Map<FileHasher.Algorithm, String> hashes = jobHashes(job);
-        if (refresh == Refresh.FULL || !hashes.containsKey(FileHasher.Algorithm.ED2K)) {
+        if (rehash) {
             if (Files.size(result.source) < 1) {
                 throw new IOException("File size is less than 1 byte.");
             }
-            // Re-hash on a full refresh: reusing the cached hash would re-confirm the very identity
-            // being re-checked.
+            long modifiedTime = Files.getLastModifiedTime(result.source).toMillis();
             hashes = hasher.hash(result.source, configuredAlgorithms());
             applyHashes(job, hashes);
             job.fileSize = Files.size(result.source);
+            job.fileModifiedTime = modifiedTime;
+            if (!hashes.get(FileHasher.Algorithm.ED2K).equals(storedEd2k)) {
+                // Different content at this path: the old identification and MyList entry belong to the file
+                // that used to be here, so neither may be used to look this one up or act on MyList.
+                job.anidbFile = null;
+                job.mylistId = 0;
+            } else if (refresh == Refresh.NONE && isCacheHit(job)) {
+                // A job stored without a modification time, now confirmed by its hash; store the time so the
+                // next run can trust the cache without hashing again.
+                result.status = CliFileResult.Status.IDENTIFIED;
+                result.hashes = hashes;
+                recordPersistenceResult(result, AppContext.databaseManager.update(0, job, DatabaseManager.INDEX_JOB));
+                return;
+            }
         }
         result.hashes = hashes;
 
@@ -471,6 +489,16 @@ public final class CliApplication implements AutoCloseable {
     /** Whether the job carries an AniDB identification that still holds for its file. */
     static boolean isIdentified(Job job) {
         return job != null && job.anidbFile != null && !job.check(Job.F_UNK);
+    }
+
+    /**
+     * Whether the job's stored hashes still describe {@code file}: its size and modification time are those
+     * recorded when it was hashed. A job stored before the time was kept has none, so it never matches.
+     */
+    static boolean matchesFileOnDisk(Job job, Path file) throws IOException {
+        return job.fileModifiedTime > 0
+                && job.fileSize == Files.size(file)
+                && job.fileModifiedTime == Files.getLastModifiedTime(file).toMillis();
     }
 
     /** Whether the stored identification is complete enough to answer without asking AniDB. */
@@ -875,9 +903,11 @@ public final class CliApplication implements AutoCloseable {
         if (action == MylistAction.STATUS) {
             return mylistStatus(inputs, output);
         }
-        // ADD and REMOVE re-query AniDB first so they act on the current MyList entry. The cached
-        // hash stays valid, so this is a remote refresh rather than a full re-hash.
-        List<CliFileResult> results = identify(inputs, output, Refresh.REMOTE, "update MyList for these files");
+        // ADD and REMOVE re-query AniDB first so they act on the current MyList entry. ADD trusts a cached hash
+        // whose file is unchanged on disk. REMOVE always hashes and resolves the entry from that hash: a
+        // replacement can keep the old size and time, and removing the wrong entry can't be undone.
+        Refresh refresh = action == MylistAction.REMOVE ? Refresh.FULL : Refresh.REMOTE;
+        List<CliFileResult> results = identify(inputs, output, refresh, "update MyList for these files");
         if (results.isEmpty()) {
             return results;
         }
