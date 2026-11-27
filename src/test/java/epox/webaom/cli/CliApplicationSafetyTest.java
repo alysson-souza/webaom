@@ -158,6 +158,19 @@ class CliApplicationSafetyTest {
     }
 
     @Test
+    void crossVolumeCopyOfASymlinkCopiesTheLinkNotItsTarget() throws Exception {
+        Path original = Files.writeString(temporaryDirectory.resolve("original.mkv"), "content");
+        Path link = temporaryDirectory.resolve("link.mkv");
+        createSymbolicLinkOrSkip(link, original);
+        Path target = temporaryDirectory.resolve("copied.mkv");
+
+        CliApplication.copyPreservingAttributes(link, target);
+
+        assertTrue(Files.isSymbolicLink(target));
+        assertEquals(original, Files.readSymbolicLink(target));
+    }
+
+    @Test
     void publishingACrossVolumeCopyNeverReplacesAnExistingTarget() throws Exception {
         Path source = Files.writeString(temporaryDirectory.resolve("copy.part"), "new");
         Path target = Files.writeString(temporaryDirectory.resolve("target.mkv"), "existing");

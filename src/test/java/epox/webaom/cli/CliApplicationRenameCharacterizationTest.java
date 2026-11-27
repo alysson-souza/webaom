@@ -42,6 +42,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -167,6 +168,80 @@ class CliApplicationRenameCharacterizationTest {
     }
 
     @Test
+    void aFileSymlinkIsRenamedInItsOwnDirectoryAndItsTargetIsUntouched() throws Exception {
+        Path library = Files.createDirectories(tempDirectory.resolve("library"));
+        Path original = Files.writeString(library.resolve("original.mkv"), "video");
+        Path originalSubtitle = Files.writeString(library.resolve("original.en.srt"), "subtitle");
+        Path incoming = Files.createDirectories(tempDirectory.resolve("incoming"));
+        Path link = createSymbolicLinkOrSkip(incoming.resolve("ep07.mkv"), Path.of("../library/original.mkv"));
+        Job job = identifiedJob(link);
+        when(jobs.add(link.toFile())).thenReturn(job);
+
+        CliFileResult result = application(renameRules("renamed"))
+                .rename(List.of(link), false, true, null, silentOutput())
+                .getFirst();
+
+        Path renamedLink = incoming.resolve("renamed.mkv");
+        assertEquals(CliFileResult.Status.RENAMED, result.status, result.message);
+        assertTrue(Files.isSymbolicLink(renamedLink));
+        assertTrue(Files.isSameFile(original, renamedLink));
+        assertFalse(Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+        assertEquals("video", Files.readString(original));
+        assertTrue(Files.exists(originalSubtitle));
+        assertTrue(result.companionMoves.isEmpty());
+    }
+
+    @Test
+    void aFileSymlinkWhoseDestinationIsInAnotherDirectoryIsSkipped() throws Exception {
+        Path library = Files.createDirectories(tempDirectory.resolve("library"));
+        Path original = Files.writeString(library.resolve("original.mkv"), "video");
+        Path link = createSymbolicLinkOrSkip(tempDirectory.resolve("ep07.mkv"), original);
+        Job job = identifiedJob(link);
+        when(jobs.add(link.toFile())).thenReturn(job);
+
+        CliFileResult result = application(renameRules("Season 1/renamed"))
+                .rename(List.of(link), true, true, null, silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.SKIPPED, result.status, result.message);
+        assertEquals("symlink can't be moved", result.message);
+        assertFalse(result.failed());
+        assertFalse(result.applied);
+        assertTrue(Files.isSymbolicLink(link));
+        assertTrue(Files.exists(original));
+        assertFalse(Files.exists(tempDirectory.resolve("Season 1")));
+    }
+
+    @Test
+    void followingLinksRenamesTheTargetWithItsCompanionsAndSaysSo() throws Exception {
+        Path library = Files.createDirectories(tempDirectory.resolve("library"));
+        Path original = Files.writeString(library.resolve("original.mkv"), "video");
+        Files.writeString(library.resolve("original.en.srt"), "subtitle");
+        Path link = createSymbolicLinkOrSkip(tempDirectory.resolve("ep07.mkv"), original);
+        Path realOriginal = original.toRealPath();
+        Job job = identifiedJob(realOriginal);
+        when(jobs.add(realOriginal.toFile())).thenReturn(job);
+        java.io.StringWriter err = new java.io.StringWriter();
+        CliOutput output = new CliOutput(
+                new PrintWriter(OutputStream.nullOutputStream()),
+                new PrintWriter(err, true),
+                CliOutput.Format.TABLE,
+                true,
+                false);
+
+        CliFileResult result = application(renameRules("renamed"))
+                .rename(List.of(link), false, true, null, output, CliApplication.Refresh.NONE, true)
+                .getFirst();
+
+        Path realLibrary = library.toRealPath();
+        assertEquals(CliFileResult.Status.RENAMED, result.status, result.message);
+        assertTrue(Files.exists(realLibrary.resolve("renamed.mkv")));
+        assertTrue(Files.exists(realLibrary.resolve("renamed.en.srt")));
+        assertTrue(Files.isSymbolicLink(link));
+        assertTrue(err.toString().contains("following symlinks"), err.toString());
+    }
+
+    @Test
     void unchangedRulesPreserveTheSourceAndExplainTheCurrentResult() throws Exception {
         Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
         Job job = identifiedJob(source);
@@ -289,6 +364,15 @@ class CliApplicationRenameCharacterizationTest {
         file.setJob(job);
         job.anidbFile = file;
         return job;
+    }
+
+    private static Path createSymbolicLinkOrSkip(Path link, Path target) {
+        try {
+            return Files.createSymbolicLink(link, target);
+        } catch (Exception exception) {
+            Assumptions.assumeTrue(false, "Symbolic links are unavailable: " + exception.getMessage());
+            return link;
+        }
     }
 
     private static CliOutput silentOutput() {

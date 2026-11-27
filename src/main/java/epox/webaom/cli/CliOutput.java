@@ -170,10 +170,13 @@ public final class CliOutput {
             out.println(style.label("  Companion:") + " " + style.path(companionMove.source));
             out.println("             " + style.warning("→") + " " + style.path(companionMove.target));
         }
-        if (result.failed()) {
+        if (result.status == CliFileResult.Status.SKIPPED) {
+            out.println(
+                    style.label("  Status:") + " " + style.status(result.status) + ": " + style.detail(result.message));
+        } else if (result.failed()) {
             out.println(style.label("  Status:") + " " + style.status(result.status));
         }
-        if (result.message != null && (verbose || result.failed())) {
+        if (result.message != null && result.status != CliFileResult.Status.SKIPPED && (verbose || result.failed())) {
             out.println(style.label("  Detail:") + " " + style.detail(result.message));
         }
         out.println();

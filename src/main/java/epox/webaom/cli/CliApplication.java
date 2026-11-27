@@ -289,8 +289,21 @@ public final class CliApplication implements AutoCloseable {
      * work, not a failure: the result is empty and stderr says which input held nothing.
      */
     public List<Path> discover(List<Path> inputs, CliOutput output) throws CliException {
+        return discover(inputs, output, false);
+    }
+
+    /**
+     * Resolves the inputs as {@link #discover(List, CliOutput)} does. Unless {@code followLinks} is set, a
+     * file symlink stays at the path given and a directory symlink is not entered; stderr names each one
+     * skipped.
+     */
+    public List<Path> discover(List<Path> inputs, CliOutput output, boolean followLinks) throws CliException {
         try {
-            List<Path> files = discovery.discover(inputs, extensions);
+            FileDiscovery.Result discovered = discovery.discover(inputs, extensions, followLinks);
+            for (Path link : discovered.skippedDirectoryLinks()) {
+                output.notice("Skipped " + link + ": directory symlinks are not followed.");
+            }
+            List<Path> files = discovered.files();
             if (files.isEmpty()) {
                 List<String> names = new ArrayList<>();
                 for (Path input : inputs) {
@@ -345,16 +358,17 @@ public final class CliApplication implements AutoCloseable {
      * time of the file it replaced.
      */
     public List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh) throws CliException {
-        return identify(inputs, output, refresh, "identify these files");
+        return identify(inputs, output, refresh, "identify these files", false);
     }
 
     /**
      * Identifies files after checking, before anything is hashed, that a login is available when the run
      * needs AniDB. {@code purpose} completes "AniDB login required to ..." in the message when it is not.
      */
-    private List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh, String purpose)
+    private List<CliFileResult> identify(
+            List<Path> inputs, CliOutput output, Refresh refresh, String purpose, boolean followLinks)
             throws CliException {
-        List<Path> files = discover(inputs, output);
+        List<Path> files = discover(inputs, output, followLinks);
         List<Job> jobs = new ArrayList<>(files.size());
         boolean needsAniDB = false;
         for (Path file : files) {
@@ -520,7 +534,22 @@ public final class CliApplication implements AutoCloseable {
             CliOutput output,
             Refresh refresh)
             throws CliException {
-        List<CliFileResult> results = identify(inputs, output, refresh);
+        return rename(inputs, includeMoveRules, apply, overrideRules, output, refresh, false);
+    }
+
+    public List<CliFileResult> rename(
+            List<Path> inputs,
+            boolean includeMoveRules,
+            boolean apply,
+            RuleDocument overrideRules,
+            CliOutput output,
+            Refresh refresh,
+            boolean followLinks)
+            throws CliException {
+        if (followLinks) {
+            output.notice("Rename is following symlinks: linked files are renamed where they are stored.");
+        }
+        List<CliFileResult> results = identify(inputs, output, refresh, "identify these files", followLinks);
         Rules effectiveRules = new Rules();
         if (options.getString(Options.STR_RENAME_RULES) != null || options.getString(Options.STR_MOVE_RULES) != null) {
             effectiveRules.loadFromOptions(options);
@@ -561,6 +590,11 @@ public final class CliApplication implements AutoCloseable {
                     result.status = CliFileResult.Status.FAILED;
                     result.message = "The rename rules put this file in " + target.getParent()
                             + ", but moves are off. Run with --move to move it, or change the rules.";
+                } else if (moved && Files.isSymbolicLink(result.source)) {
+                    // A link moved to another directory can end up pointing elsewhere (a relative link) or be
+                    // copied as its target across filesystems; only a rename in place is safe.
+                    result.status = CliFileResult.Status.SKIPPED;
+                    result.message = "symlink can't be moved";
                 } else {
                     result.status = moved ? CliFileResult.Status.MOVE_PLANNED : CliFileResult.Status.RENAME_PLANNED;
                     result.message = apply ? null : "Preview only.";
@@ -852,7 +886,9 @@ public final class CliApplication implements AutoCloseable {
 
     void moveVerified(Path source, Path target, String expectedEd2k) throws IOException {
         Files.createDirectories(target.getParent());
-        FileStore sourceStore = Files.getFileStore(source);
+        // The store holding the source's directory entry: for a symlink, getFileStore(source) would name the
+        // store of the file it points to and could send a same-directory rename down the copy path.
+        FileStore sourceStore = Files.getFileStore(source.toAbsolutePath().getParent());
         FileStore targetStore = Files.getFileStore(target.getParent());
         if (sourceStore.equals(targetStore)) {
             Files.move(source, target);
@@ -892,7 +928,7 @@ public final class CliApplication implements AutoCloseable {
     }
 
     static void copyPreservingAttributes(Path source, Path target) throws IOException {
-        Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES);
+        Files.copy(source, target, StandardCopyOption.COPY_ATTRIBUTES, LinkOption.NOFOLLOW_LINKS);
     }
 
     static IOException publishedCopyCleanupFailure(
@@ -913,7 +949,7 @@ public final class CliApplication implements AutoCloseable {
         // whose file is unchanged on disk. REMOVE always hashes and resolves the entry from that hash: a
         // replacement can keep the old size and time, and removing the wrong entry can't be undone.
         Refresh refresh = action == MylistAction.REMOVE ? Refresh.FULL : Refresh.REMOTE;
-        List<CliFileResult> results = identify(inputs, output, refresh, "update MyList for these files");
+        List<CliFileResult> results = identify(inputs, output, refresh, "update MyList for these files", false);
         if (results.isEmpty()) {
             return results;
         }

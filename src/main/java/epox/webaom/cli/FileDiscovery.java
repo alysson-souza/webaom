@@ -17,6 +17,8 @@
 package epox.webaom.cli;
 
 import java.io.IOException;
+import java.nio.file.FileSystemLoopException;
+import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -26,44 +28,81 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Resolves files and recursively scans directories in stable order. */
+/**
+ * Resolves files and recursively scans directories in stable order.
+ *
+ * <p>Symbolic links are not followed unless asked: a file symlink is returned at the path given, so a rename
+ * acts on the link rather than on the file it points to, and a directory symlink, given or found while
+ * scanning, is not entered. Following links returns each file at its real path and enters linked directory
+ * trees.
+ */
 public final class FileDiscovery {
+    /** The files found, and the directory symlinks that were given but not followed. */
+    public record Result(List<Path> files, List<Path> skippedDirectoryLinks) {}
+
     public List<Path> discover(Collection<Path> inputs, Set<String> extensions) throws IOException {
+        return discover(inputs, extensions, false).files();
+    }
+
+    public Result discover(Collection<Path> inputs, Set<String> extensions, boolean followLinks) throws IOException {
         LinkedHashSet<Path> discovered = new LinkedHashSet<>();
+        List<Path> skippedDirectoryLinks = new ArrayList<>();
         for (Path input : inputs) {
             Path absolute = input.toAbsolutePath().normalize();
             if (!Files.exists(absolute)) {
                 throw new IOException("Path does not exist: " + input);
             }
-            Path resolved = Files.isSymbolicLink(absolute) ? absolute.toRealPath() : absolute;
-            if (Files.isDirectory(resolved, LinkOption.NOFOLLOW_LINKS)) {
-                scanDirectory(resolved, extensions, discovered);
-            } else if (Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
-                discovered.add(resolved);
+            if (Files.isSymbolicLink(absolute)) {
+                if (followLinks) {
+                    Path resolved = absolute.toRealPath();
+                    if (Files.isDirectory(resolved)) {
+                        scanDirectory(resolved, extensions, true, discovered);
+                    } else if (Files.isRegularFile(resolved)) {
+                        discovered.add(resolved);
+                    }
+                } else if (Files.isDirectory(absolute)) {
+                    skippedDirectoryLinks.add(absolute);
+                } else if (Files.isRegularFile(absolute)) {
+                    discovered.add(absolute);
+                }
+            } else if (Files.isDirectory(absolute, LinkOption.NOFOLLOW_LINKS)) {
+                scanDirectory(absolute, extensions, followLinks, discovered);
+            } else if (Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)) {
+                discovered.add(absolute);
             }
         }
         ArrayList<Path> sorted = new ArrayList<>(discovered);
         sorted.sort(Comparator.comparing(Path::toString));
-        return sorted;
+        return new Result(sorted, skippedDirectoryLinks);
     }
 
-    private static void scanDirectory(Path directory, Set<String> extensions, Set<Path> output) throws IOException {
-        Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+    private static void scanDirectory(Path directory, Set<String> extensions, boolean followLinks, Set<Path> output)
+            throws IOException {
+        Set<FileVisitOption> options = followLinks ? EnumSet.of(FileVisitOption.FOLLOW_LINKS) : Set.of();
+        Files.walkFileTree(directory, options, Integer.MAX_VALUE, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
                 if (attributes.isRegularFile() && accepts(file, extensions)) {
-                    output.add(file.toAbsolutePath().normalize());
+                    output.add(
+                            followLinks
+                                    ? file.toRealPath()
+                                    : file.toAbsolutePath().normalize());
                 }
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
             public FileVisitResult visitFileFailed(Path file, IOException exception) throws IOException {
+                if (exception instanceof FileSystemLoopException) {
+                    // A linked tree that leads back to one of its ancestors; its files are already found.
+                    return FileVisitResult.CONTINUE;
+                }
                 throw traversalFailure(file, exception);
             }
         });

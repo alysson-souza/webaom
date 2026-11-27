@@ -283,6 +283,26 @@ class CliTest {
     }
 
     @Test
+    void aSkippedRenameShowsWhyInTableOutput() {
+        CliFileResult result = new CliFileResult(temporaryDirectory.resolve("ep07.mkv"));
+        result.target = temporaryDirectory.resolve("Season 1").resolve("ep07.mkv");
+        result.status = CliFileResult.Status.SKIPPED;
+        result.message = "symlink can't be moved";
+        StringWriter out = new StringWriter();
+
+        new CliOutput(
+                        new PrintWriter(out, true),
+                        new PrintWriter(new StringWriter(), true),
+                        CliOutput.Format.TABLE,
+                        false,
+                        false)
+                .printResults(List.of(result), CliOutput.ResultView.RENAME_PREVIEW);
+
+        assertTrue(out.toString().contains("skipped: symlink can't be moved"), out.toString());
+        assertTrue(out.toString().contains("0 failed"), out.toString());
+    }
+
+    @Test
     void renameOutputIncludesCompanionMovesInTableAndJson() {
         Path source = temporaryDirectory.resolve("episode.mkv").toAbsolutePath();
         Path target = temporaryDirectory.resolve("Anime - 01.mkv").toAbsolutePath();

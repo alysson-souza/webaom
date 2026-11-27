@@ -54,38 +54,68 @@ class FileDiscoveryTest {
     }
 
     @Test
-    void resolvesAnExplicitDirectorySymlinkWithoutFollowingNestedSymlinks() throws Exception {
+    void anExplicitDirectorySymlinkIsNotFollowed() throws Exception {
+        Path directory = Files.createDirectories(temporaryDirectory.resolve("library"));
+        Files.writeString(directory.resolve("episode.mkv"), "content");
+        Path link = temporaryDirectory.resolve("library-link");
+        createSymbolicLinkOrSkip(link, directory);
+
+        FileDiscovery.Result result = new FileDiscovery().discover(List.of(link), Set.of("mkv"), false);
+
+        assertEquals(List.of(), result.files());
+        assertEquals(List.of(link.toAbsolutePath()), result.skippedDirectoryLinks());
+    }
+
+    @Test
+    void directorySymlinksFoundWhileScanningAreNotFollowed() throws Exception {
         Path directory = Files.createDirectories(temporaryDirectory.resolve("library"));
         Path file = Files.writeString(directory.resolve("episode.mkv"), "content");
         Path externalDirectory = Files.createDirectories(temporaryDirectory.resolve("external"));
         Files.writeString(externalDirectory.resolve("other.mkv"), "other");
-        Path nestedLink = directory.resolve("external-link");
-        Path link = temporaryDirectory.resolve("library-link");
-        try {
-            Files.createSymbolicLink(nestedLink, externalDirectory);
-            Files.createSymbolicLink(link, directory);
-        } catch (Exception exception) {
-            Assumptions.assumeTrue(false, "Symbolic links are unavailable: " + exception.getMessage());
-        }
+        createSymbolicLinkOrSkip(directory.resolve("external-link"), externalDirectory);
 
-        List<Path> files = new FileDiscovery().discover(List.of(link), Set.of("mkv"));
+        List<Path> files = new FileDiscovery().discover(List.of(directory), Set.of("mkv"));
 
-        assertEquals(List.of(file.toRealPath()), files);
+        assertEquals(List.of(file.toAbsolutePath()), files);
     }
 
     @Test
-    void resolvesAnExplicitFileSymlinkToTheFileBeingProcessed() throws Exception {
+    void followingLinksScansLinkedDirectoryTreesAtTheirTargets() throws Exception {
+        Path directory = Files.createDirectories(temporaryDirectory.resolve("library"));
+        Path file = Files.writeString(directory.resolve("episode.mkv"), "content");
+        Path externalDirectory = Files.createDirectories(temporaryDirectory.resolve("external"));
+        Path external = Files.writeString(externalDirectory.resolve("other.mkv"), "other");
+        createSymbolicLinkOrSkip(directory.resolve("external-link"), externalDirectory);
+        createSymbolicLinkOrSkip(externalDirectory.resolve("loop"), directory);
+        Path link = temporaryDirectory.resolve("library-link");
+        createSymbolicLinkOrSkip(link, directory);
+
+        FileDiscovery.Result result = new FileDiscovery().discover(List.of(link), Set.of("mkv"), true);
+
+        assertEquals(List.of(external.toRealPath(), file.toRealPath()), result.files());
+        assertEquals(List.of(), result.skippedDirectoryLinks());
+    }
+
+    @Test
+    void anExplicitFileSymlinkIsProcessedAtThePathGiven() throws Exception {
         Path file = Files.writeString(temporaryDirectory.resolve("episode.mkv"), "content");
         Path link = temporaryDirectory.resolve("linked-episode.mkv");
-        try {
-            Files.createSymbolicLink(link, file);
-        } catch (Exception exception) {
-            Assumptions.assumeTrue(false, "Symbolic links are unavailable: " + exception.getMessage());
-        }
+        createSymbolicLinkOrSkip(link, file);
 
         List<Path> files = new FileDiscovery().discover(List.of(link), Set.of("mkv"));
 
-        assertEquals(List.of(file.toRealPath()), files);
+        assertEquals(List.of(link.toAbsolutePath()), files);
+    }
+
+    @Test
+    void followingLinksResolvesAnExplicitFileSymlinkToItsTarget() throws Exception {
+        Path file = Files.writeString(temporaryDirectory.resolve("episode.mkv"), "content");
+        Path link = temporaryDirectory.resolve("linked-episode.mkv");
+        createSymbolicLinkOrSkip(link, file);
+
+        FileDiscovery.Result result = new FileDiscovery().discover(List.of(link), Set.of("mkv"), true);
+
+        assertEquals(List.of(file.toRealPath()), result.files());
     }
 
     @Test
@@ -97,5 +127,13 @@ class FileDiscoveryTest {
         });
 
         assertEquals("Could not access " + unreadable + ": permission denied", exception.getMessage());
+    }
+
+    private static void createSymbolicLinkOrSkip(Path link, Path target) {
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (Exception exception) {
+            Assumptions.assumeTrue(false, "Symbolic links are unavailable: " + exception.getMessage());
+        }
     }
 }

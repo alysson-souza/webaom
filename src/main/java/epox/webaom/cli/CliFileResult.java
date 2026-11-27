@@ -33,6 +33,7 @@ public final class CliFileResult {
         RENAMED,
         MOVED,
         UNCHANGED,
+        SKIPPED,
         MYLIST_ADDED,
         MYLIST_REMOVED,
         MYLIST_PRESENT,

@@ -383,6 +383,13 @@ public final class Cli implements Callable<Integer> {
                 description = "Re-hash the files and look them up again, replacing the stored result.")
         private boolean refresh;
 
+        @Option(
+                names = "--follow-links",
+                description = "Rename the files symlinks point to, with their companions, and scan linked "
+                        + "directories. Without it, a file symlink is renamed in its own directory, never moved, "
+                        + "and directory symlinks are skipped.")
+        private boolean followLinks;
+
         @Override
         public Integer call() throws Exception {
             Cli root = root();
@@ -402,7 +409,8 @@ public final class Cli implements Callable<Integer> {
                                 apply,
                                 rules,
                                 output,
-                                refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
+                                refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE,
+                                followLinks));
                 output.printResults(results, CliOutput.ResultView.RENAME_PREVIEW);
                 if (!apply && format == Format.TABLE && !results.isEmpty()) {
                     long changes = plannedChangeCount(results);
