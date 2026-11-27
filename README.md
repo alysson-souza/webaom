@@ -82,6 +82,23 @@ Every package includes the CLI. The packages don't add it to `PATH`, so run it b
 
 Started without arguments, the JAR, the AppImage and the Debian launcher open the desktop app. On a computer with no display, such as a NAS over SSH, they print the CLI help instead.
 
+### Command-line quick start
+
+Replace `webaom` below with the command for your package from the table above. Log in once, then let `process` do what **Start** does in the desktop app. Try it first on a folder with one file in it:
+
+```bash
+webaom login
+webaom process ~/Downloads/first-episode
+```
+
+`process` identifies each file, adds it to MyList, and renames and moves it by your rules, following your settings. It shows the plan before it changes anything. The first line names each action and the rules in use, such as `rename: default template (config) | move: none`, and each file shows its MyList action and full destination. In a terminal, `process` asks before applying the plan. In a script it only shows the plan; add `--apply` to apply it.
+
+A scheduled job can name every action, so that changing a setting in the desktop app doesn't change the job:
+
+```bash
+webaom process /srv/incoming --apply --mylist --rename --move --format jsonl
+```
+
 ## Configuration
 
 WebAOM stores its UTF-8 settings in the platform app-data directory:
