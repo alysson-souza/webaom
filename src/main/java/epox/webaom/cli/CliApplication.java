@@ -376,7 +376,7 @@ public final class CliApplication implements AutoCloseable {
             throw new IOException("File is already queued.");
         }
         result.job = job;
-        if (refresh == Refresh.NONE && job.anidbFile != null && !job.incompl()) {
+        if (refresh == Refresh.NONE && isCacheHit(job)) {
             result.status = CliFileResult.Status.IDENTIFIED;
             result.hashes = jobHashes(job);
             return;
@@ -398,12 +398,16 @@ public final class CliApplication implements AutoCloseable {
         AniDBFileClient client = connection();
         // A full refresh must resolve by hash; the cached file id is part of the stale identity.
         AniDBFileClient.FileLookup lookup =
-                refresh != Refresh.FULL && job.anidbFile != null && job.anidbFile.getFileId() > 0
+                refresh != Refresh.FULL && isIdentified(job) && job.anidbFile.getFileId() > 0
                         ? client.lookupFile(job.anidbFile.getFileId(), job.currentFile.getName())
                         : client.lookupFile(job.fileSize, job.ed2kHash, job.currentFile.getName());
         if (lookup.noSuchFile()) {
+            // A definitive answer: whatever this file was identified as before no longer holds, so the
+            // stored row loses its AniDB file and MyList ids rather than offering them to the next run.
             result.status = CliFileResult.Status.UNKNOWN;
             result.message = lookup.error();
+            job.anidbFile = null;
+            job.mylistId = 0;
             job.setStatus(Job.UNKNOWN, false);
             recordPersistenceResult(result, AppContext.databaseManager.update(0, job, DatabaseManager.INDEX_JOB));
             return;
@@ -433,6 +437,16 @@ public final class CliApplication implements AutoCloseable {
         result.status = CliFileResult.Status.IDENTIFIED;
         boolean jobPersisted = AppContext.databaseManager.update(0, job, DatabaseManager.INDEX_JOB);
         recordPersistenceResult(result, parseResult.persisted() && jobPersisted);
+    }
+
+    /** Whether the job carries an AniDB identification that still holds for its file. */
+    static boolean isIdentified(Job job) {
+        return job != null && job.anidbFile != null && !job.check(Job.F_UNK);
+    }
+
+    /** Whether the stored identification is complete enough to answer without asking AniDB. */
+    static boolean isCacheHit(Job job) {
+        return isIdentified(job) && !job.incompl();
     }
 
     public List<CliFileResult> rename(

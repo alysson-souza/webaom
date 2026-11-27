@@ -28,8 +28,9 @@ import java.util.function.Supplier;
 /** Immutable, null-safe view of the AniDB metadata attached to a CLI result. */
 record CliIdentification(FileMetadata file, AnimeMetadata anime, EpisodeMetadata episode, GroupMetadata group) {
 
+    /** The job's identification, or null when it has none that still holds for its file. */
     static CliIdentification from(Job job) {
-        if (job == null || job.anidbFile == null) {
+        if (!CliApplication.isIdentified(job)) {
             return null;
         }
 

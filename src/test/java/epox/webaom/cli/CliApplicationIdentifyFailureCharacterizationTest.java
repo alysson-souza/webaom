@@ -14,6 +14,7 @@
 package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -34,6 +35,8 @@ import epox.webaom.JobList;
 import epox.webaom.Options;
 import epox.webaom.Rules;
 import epox.webaom.data.AniDBFile;
+import epox.webaom.data.Anime;
+import epox.webaom.data.Episode;
 import epox.webaom.db.DatabaseManager;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
@@ -152,11 +155,12 @@ class CliApplicationIdentifyFailureCharacterizationTest {
     }
 
     @Test
-    void missingRemoteFileMarksTheJobUnknownAndReportsPersistenceFailure() throws Exception {
+    void missingRemoteFileClearsTheStaleIdentificationAndReportsPersistenceFailure() throws Exception {
         Path source = Files.writeString(tempDirectory.resolve("unknown.mkv"), "video");
         Job job = new Job(source.toFile(), Job.FINISHED);
         job.fileSize = Files.size(source);
         job.ed2kHash = "cached-hash";
+        job.mylistId = 77;
         AniDBFile cachedFile = new AniDBFile(55);
         cachedFile.setFileId(55);
         job.anidbFile = cachedFile;
@@ -175,6 +179,35 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         assertTrue(result.message.startsWith("No such file"));
         assertTrue(result.message.contains("not saved locally"));
         verify(client).lookupFile(55, source.getFileName().toString());
+        // The stored row is written without the old file and MyList ids, so no later run reuses them.
+        assertNull(job.anidbFile);
+        assertEquals(0, job.mylistId);
+        assertTrue(job.check(Job.UNKNOWN));
+        verify(databaseManager).update(0, job, DatabaseManager.INDEX_JOB);
+    }
+
+    @Test
+    void aStoredUnknownFileIsNotACacheHitAndIsLookedUpByHash() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("stale-unknown.mkv"), "video");
+        Job job = new Job(source.toFile(), Job.UNKNOWN);
+        job.fileSize = Files.size(source);
+        job.ed2kHash = "cached-hash";
+        AniDBFile staleFile = new AniDBFile(55);
+        staleFile.setFileId(55);
+        staleFile.setAnime(new Anime(1));
+        staleFile.setEpisode(new Episode(2));
+        job.anidbFile = staleFile;
+        when(jobs.add(source.toFile())).thenReturn(job);
+        AniDBFileClient client = connectedClient();
+        when(client.lookupFile(eq(job.fileSize), eq("cached-hash"), anyString()))
+                .thenReturn(new AniDBFileClient.FileLookup(null, true, "No such file"));
+
+        CliFileResult result =
+                application(client).identify(List.of(source), silentOutput()).getFirst();
+
+        assertEquals(CliFileResult.Status.UNKNOWN, result.status);
+        verify(client).lookupFile(eq(job.fileSize), eq("cached-hash"), anyString());
+        verify(client, never()).lookupFile(anyInt(), anyString());
     }
 
     @Test

@@ -182,7 +182,7 @@ public final class CliOutput {
     private void printCompactResult(CliFileResult result) {
         out.println(style.path(result.source));
         out.println(style.label("  Status:") + "  " + style.status(result.status));
-        if (result.job != null && result.job.anidbFile != null) {
+        if (CliApplication.isIdentified(result.job)) {
             AniDBFile file = result.job.anidbFile;
             out.println(style.label("  Anime:") + "   " + style.webLink(file.getAnimeUrl(), title(file)));
             out.println(style.label("  Episode:") + " " + style.webLink(file.getEpisodeUrl(), episode(file)));

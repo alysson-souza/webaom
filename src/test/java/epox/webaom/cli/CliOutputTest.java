@@ -21,7 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import epox.webaom.AppContext;
 import epox.webaom.Job;
+import epox.webaom.JobCounter;
 import epox.webaom.data.AniDBFile;
 import epox.webaom.data.Anime;
 import epox.webaom.data.Episode;
@@ -175,6 +177,31 @@ class CliOutputTest {
         assertEquals(2, jsonl.lines().count());
         assertTrue(jsonl.lines().allMatch(line -> line.startsWith("{") && line.endsWith("}")));
         assertFalse(jsonl.contains(ESC));
+    }
+
+    @Test
+    void anUnknownFileCarriesNoAniDBIdentificationEvenWithStaleDataOnTheJob() {
+        CliFileResult result = richResult();
+        JobCounter previousCounter = AppContext.jobCounter;
+        AppContext.jobCounter = new JobCounter();
+        Job unknown;
+        try {
+            unknown = new Job(result.source.toFile(), Job.UNKNOWN);
+        } finally {
+            AppContext.jobCounter = previousCounter;
+        }
+        unknown.anidbFile = result.job.anidbFile;
+        unknown.mylistId = 555;
+        result.job = unknown;
+        result.status = CliFileResult.Status.UNKNOWN;
+
+        String json = json(result, CliOutput.Format.JSON);
+        String table = table(result, CliOutput.ResultView.IDENTIFY, CliStyle.plain());
+
+        assertFalse(json.contains("\"anidb\""));
+        assertFalse(json.contains("444"));
+        assertFalse(table.contains("File ID"));
+        assertFalse(table.contains("Anime:"));
     }
 
     private CliFileResult richResult() {
