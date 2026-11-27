@@ -269,6 +269,20 @@ class CliTest {
     }
 
     @Test
+    void renamePreviewCountsOnlyTheChangesApplyWouldMake() {
+        CliFileResult planned = new CliFileResult(temporaryDirectory.resolve("a.mkv"));
+        planned.target = temporaryDirectory.resolve("b.mkv");
+        planned.status = CliFileResult.Status.RENAME_PLANNED;
+        planned.companionMoves.add(new CliFileResult.CompanionMove(
+                temporaryDirectory.resolve("a.srt"), temporaryDirectory.resolve("b.srt")));
+        CliFileResult refused = new CliFileResult(temporaryDirectory.resolve("c.mkv"));
+        refused.target = temporaryDirectory.resolve("Season 1").resolve("c.mkv");
+        refused.status = CliFileResult.Status.FAILED;
+
+        assertEquals(2, Cli.plannedChangeCount(List.of(planned, refused)));
+    }
+
+    @Test
     void renameOutputIncludesCompanionMovesInTableAndJson() {
         Path source = temporaryDirectory.resolve("episode.mkv").toAbsolutePath();
         Path target = temporaryDirectory.resolve("Anime - 01.mkv").toAbsolutePath();

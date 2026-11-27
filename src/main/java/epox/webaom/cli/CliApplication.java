@@ -551,11 +551,17 @@ public final class CliApplication implements AutoCloseable {
                     target = target.resolveSibling(Rules.smartTruncateFilename(filename, Rules.MAX_FILENAME_BYTES));
                 }
                 result.target = target;
+                boolean moved = !result.source.getParent().equals(target.getParent());
                 if (result.source.equals(target)) {
                     result.status = CliFileResult.Status.UNCHANGED;
                     result.message = "Rules leave the path unchanged.";
+                } else if (moved && !includeMoveRules) {
+                    // The rename script can produce a path of its own; without --move the user asked for
+                    // files to stay where they are, so a directory change is refused rather than applied.
+                    result.status = CliFileResult.Status.FAILED;
+                    result.message = "The rename rules put this file in " + target.getParent()
+                            + ", but moves are off. Run with --move to move it, or change the rules.";
                 } else {
-                    boolean moved = !result.source.getParent().equals(target.getParent());
                     result.status = moved ? CliFileResult.Status.MOVE_PLANNED : CliFileResult.Status.RENAME_PLANNED;
                     result.message = apply ? null : "Preview only.";
                 }

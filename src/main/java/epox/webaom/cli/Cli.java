@@ -278,6 +278,14 @@ public final class Cli implements Callable<Integer> {
         return results.stream().anyMatch(CliFileResult::failed) ? CliExitCode.FAILED : CliExitCode.OK;
     }
 
+    /** How many files, companions included, a rename preview would change when applied. */
+    static long plannedChangeCount(List<CliFileResult> results) {
+        return results.stream()
+                .filter(CliApplication::canApplyMove)
+                .mapToLong(result -> 1L + result.companionMoves.size())
+                .sum();
+    }
+
     /** A file command's work, which may stop early with the results it completed. */
     @FunctionalInterface
     interface FileRun {
@@ -397,10 +405,7 @@ public final class Cli implements Callable<Integer> {
                                 refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
                 output.printResults(results, CliOutput.ResultView.RENAME_PREVIEW);
                 if (!apply && format == Format.TABLE && !results.isEmpty()) {
-                    long changes = results.stream()
-                            .filter(result -> result.target != null && !result.source.equals(result.target))
-                            .mapToLong(result -> 1L + result.companionMoves.size())
-                            .sum();
+                    long changes = plannedChangeCount(results);
                     output.printWarning("Preview only. Run again with --apply to change " + changes + " file"
                             + (changes == 1 ? "." : "s."));
                 }

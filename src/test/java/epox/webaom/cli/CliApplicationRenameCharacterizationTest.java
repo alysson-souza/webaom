@@ -124,6 +124,49 @@ class CliApplicationRenameCharacterizationTest {
     }
 
     @Test
+    void withMovesOffARenameRuleThatChangesDirectoryIsAnErrorAndNothingIsApplied() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
+        Path subtitle = Files.writeString(tempDirectory.resolve("episode.en.srt"), "subtitle");
+        Job job = identifiedJob(source);
+        when(jobs.add(source.toFile())).thenReturn(job);
+        CliApplication application = application(renameRules("Season 1/renamed"));
+        Path ruleOutput = tempDirectory.resolve("Season 1").resolve("renamed.mkv");
+
+        CliFileResult preview = application
+                .rename(List.of(source), false, false, null, silentOutput())
+                .getFirst();
+        CliFileResult applied = application
+                .rename(List.of(source), false, true, null, silentOutput())
+                .getFirst();
+
+        for (CliFileResult result : List.of(preview, applied)) {
+            assertEquals(CliFileResult.Status.FAILED, result.status, result.message);
+            assertEquals(ruleOutput, result.target);
+            assertTrue(result.message.contains("--move"), result.message);
+            assertTrue(result.companionMoves.isEmpty());
+            assertFalse(result.applied);
+        }
+        assertTrue(Files.exists(source));
+        assertTrue(Files.exists(subtitle));
+        assertFalse(Files.exists(tempDirectory.resolve("Season 1")));
+        assertEquals(source.toFile(), job.currentFile);
+    }
+
+    @Test
+    void withMovesOnARenameRuleMayChangeDirectory() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
+        Job job = identifiedJob(source);
+        when(jobs.add(source.toFile())).thenReturn(job);
+
+        CliFileResult result = application(renameRules("Season 1/renamed"))
+                .rename(List.of(source), true, false, null, silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.MOVE_PLANNED, result.status, result.message);
+        assertEquals(tempDirectory.resolve("Season 1").resolve("renamed.mkv"), result.target);
+    }
+
+    @Test
     void unchangedRulesPreserveTheSourceAndExplainTheCurrentResult() throws Exception {
         Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
         Job job = identifiedJob(source);
