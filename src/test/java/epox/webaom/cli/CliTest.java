@@ -985,10 +985,12 @@ class CliTest {
                 throw new java.io.IOException("No space left on device");
             }
         };
+        // Standard output is a PrintStream, which records a failed write instead of throwing it.
+        java.io.PrintStream standardOutput = new java.io.PrintStream(full, true);
         StringWriter errBuffer = new StringWriter();
 
         int exitCode = Cli.execute(
-                new PrintWriter(new java.io.OutputStreamWriter(full, java.nio.charset.StandardCharsets.UTF_8), true),
+                Cli.standardOutput(standardOutput),
                 new PrintWriter(errBuffer, true),
                 "hash",
                 file.toString(),

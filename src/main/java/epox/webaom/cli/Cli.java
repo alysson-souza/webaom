@@ -31,6 +31,7 @@ import epox.webaom.util.PlatformPaths;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStreamWriter;
+import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -127,7 +128,7 @@ public final class Cli implements Callable<Integer> {
 
     public static int execute(String... args) {
         return execute(
-                new PrintWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8), true),
+                standardOutput(System.out),
                 new PrintWriter(new OutputStreamWriter(System.err, StandardCharsets.UTF_8), true),
                 terminalInteractive(),
                 CliPrompt::open,
@@ -143,6 +144,20 @@ public final class Cli implements Callable<Integer> {
 
     static int execute(PrintWriter out, PrintWriter err, boolean interactive, String... args) {
         return execute(out, err, interactive, CliPrompt::open, args);
+    }
+
+    /**
+     * The writer for results on {@code stream}, the process's standard output. A {@link PrintStream} such as
+     * {@code System.out} records a failed write instead of passing it on, so the writer's own error flag would never
+     * see a full disk or a closed pipe; its {@link PrintWriter#checkError} asks the stream as well.
+     */
+    static PrintWriter standardOutput(PrintStream stream) {
+        return new PrintWriter(new OutputStreamWriter(stream, StandardCharsets.UTF_8), true) {
+            @Override
+            public boolean checkError() {
+                return super.checkError() || stream.checkError();
+            }
+        };
     }
 
     static int execute(PrintWriter out, PrintWriter err, InputStream standardInput, String... args) {
