@@ -701,7 +701,19 @@ public final class Cli implements Callable<Integer> {
                 application.rules().setRenameRules(edited.renameRules());
                 application.rules().setMoveRules(edited.moveRules());
                 application.rules().saveToOptions(application.options());
-                if (!application.options().saveToFileUnchecked()) {
+                // Another process (the desktop app, another rules edit) may have saved the rules while the editor
+                // was open. Neither version wins silently: the edited file stays for the user to merge.
+                Options.SaveResult saved = application.options().saveToFileUncheckedUnlessConflicting();
+                if (saved == Options.SaveResult.CONFLICT) {
+                    throw CliException.withPath(
+                            "The rules were changed elsewhere while you were editing, so yours were not saved; your "
+                                    + "edited file was kept at " + temporary + ". Run `"
+                                    + LaunchedCommand.command("rules edit") + "` again and copy your changes in.",
+                            CliExitCode.NEEDS_USER,
+                            null,
+                            temporary);
+                }
+                if (saved != Options.SaveResult.SAVED) {
                     throw CliException.withPath(
                             "Could not save the WebAOM configuration; your edited file was kept at " + temporary,
                             CliExitCode.NEEDS_USER,

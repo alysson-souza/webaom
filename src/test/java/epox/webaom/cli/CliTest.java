@@ -682,6 +682,47 @@ class CliTest {
     }
 
     @Test
+    void rulesEditKeepsTheEditedFileWhenTheRulesWereChangedElsewhereMeanwhile() throws Exception {
+        Path config = temporaryDirectory.resolve("config");
+        Options initial = new Options(config);
+        initial.setString(Options.STR_RENAME_RULES, "DO ADD 'original'");
+        initial.setString(Options.STR_MOVE_RULES, "# none");
+        assertTrue(initial.saveToFileUnchecked());
+        Options options = new Options(config);
+        assertTrue(options.loadFromFileQuietly());
+        Rules rules = new Rules();
+        rules.loadFromOptions(options);
+        CliApplication application = new CliApplication(options, rules, Set.of("mkv"), settings -> {
+            throw new AssertionError("Network access is not expected");
+        });
+        Path temporaryRules = temporaryDirectory.resolve("edited-rules.conf");
+        CliOutput output = new CliOutput(
+                new PrintWriter(new StringWriter(), true),
+                new PrintWriter(new StringWriter(), true),
+                CliOutput.Format.TABLE,
+                false,
+                false);
+
+        CliException exception = org.junit.jupiter.api.Assertions.assertThrows(
+                CliException.class,
+                () -> Cli.RulesEditCommand.editRules(application, output, temporaryRules, file -> {
+                    Files.writeString(file, "[rename]\nDO ADD 'edited'\n");
+                    Options elsewhere = new Options(config);
+                    assertTrue(elsewhere.loadFromFileQuietly());
+                    elsewhere.setString(Options.STR_RENAME_RULES, "DO ADD 'elsewhere'");
+                    assertTrue(elsewhere.saveToFileUnchecked());
+                }));
+
+        assertEquals(4, exception.exitCode());
+        assertTrue(exception.getMessage().contains("changed elsewhere"));
+        assertTrue(exception.getMessage().contains("was kept at " + temporaryRules));
+        assertTrue(Files.readString(temporaryRules).contains("edited"));
+        Options loaded = new Options(config);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals("DO ADD 'elsewhere'", loaded.getString(Options.STR_RENAME_RULES));
+    }
+
+    @Test
     void loginInterruptsAtEveryPromptWithoutSavingPartialCredentials() throws Exception {
         for (int prompt = 0; prompt < 3; prompt++) {
             Path config = temporaryDirectory.resolve("login-cancel-" + prompt);

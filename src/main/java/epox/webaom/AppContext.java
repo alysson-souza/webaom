@@ -218,7 +218,8 @@ public final class AppContext {
 
     public static boolean shutdown(boolean opx) {
         if (opx) {
-            Options o = new Options();
+            // A copy keeps what was read at startup, so the save writes only what changed in this session.
+            Options o = AppContext.opt.copy();
             gui.saveOptions(o);
             if (!AppContext.opt.equals(o)) {
                 if (o.getBoolean(Options.BOOL_AUTO_SAVE)) {

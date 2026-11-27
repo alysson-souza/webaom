@@ -21,10 +21,13 @@ import epox.webaom.util.PlatformPaths;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.StringTokenizer;
 
 public class Options {
@@ -90,11 +93,27 @@ public class Options {
     /** Secondary separator character (ASCII STX) for section boundaries. */
     private static final String SECTION_SEPARATOR = "\2";
 
+    /** Serializes saves within this JVM; the lock file serializes them between processes. */
+    private static final Object SAVE_MONITOR = new Object();
+
+    /** The outcome of a save that refuses to overwrite a key someone else changed as well. */
+    public enum SaveResult {
+        SAVED,
+        /** A key changed here was also changed in the file since it was read; nothing was written. */
+        CONFLICT,
+        FAILED
+    }
+
     private final File optionsFile;
     private final PrintStream diagnostics;
     public final int[] integerOptions = new int[INTEGER_OPTIONS_COUNT];
     public final String[] stringOptions = new String[STRING_OPTIONS_COUNT];
     public final boolean[] booleanOptions = new boolean[BOOLEAN_OPTIONS_COUNT];
+    /**
+     * The values as this instance last read or wrote them. A save writes only the keys that differ from these,
+     * onto what the file holds at that moment, so changes another process saved in between survive.
+     */
+    private Options baseline;
 
     public Options() {
         this(System.out);
@@ -111,6 +130,7 @@ public class Options {
         optionsFile = new File(PlatformPaths.getConfigFilePath());
         // Default auto-rename to true to preserve existing behavior
         booleanOptions[BOOL_AUTO_RENAME] = true;
+        baseline = snapshot();
     }
 
     /** Creates the default options model while keeping command output on standard output clean. */
@@ -120,9 +140,36 @@ public class Options {
 
     /** Creates an options model backed by an explicit file path. */
     public Options(Path optionsPath) {
-        diagnostics = System.err;
-        optionsFile = optionsPath.toAbsolutePath().normalize().toFile();
+        this(optionsPath.toAbsolutePath().normalize().toFile(), System.err);
         booleanOptions[BOOL_AUTO_RENAME] = true;
+        baseline = snapshot();
+    }
+
+    private Options(File optionsFile, PrintStream diagnostics) {
+        this.optionsFile = optionsFile;
+        this.diagnostics = diagnostics;
+    }
+
+    /**
+     * A copy backed by the same file, with the same values and the same record of what was last read, so that
+     * saving the copy writes only what was changed on it or on this instance since then.
+     */
+    public Options copy() {
+        Options copy = snapshot();
+        copy.baseline = baseline == null ? null : baseline.snapshot();
+        return copy;
+    }
+
+    private Options snapshot() {
+        Options copy = new Options(optionsFile, diagnostics);
+        copy.copyValuesFrom(this);
+        return copy;
+    }
+
+    private void copyValuesFrom(Options source) {
+        System.arraycopy(source.booleanOptions, 0, booleanOptions, 0, BOOLEAN_OPTIONS_COUNT);
+        System.arraycopy(source.integerOptions, 0, integerOptions, 0, INTEGER_OPTIONS_COUNT);
+        System.arraycopy(source.stringOptions, 0, stringOptions, 0, STRING_OPTIONS_COUNT);
     }
 
     public boolean existsOnDisk() {
@@ -161,21 +208,33 @@ public class Options {
         return first.equals(second);
     }
 
+    /**
+     * Saves the keys changed since the file was read, keeping whatever else the file holds now. A key changed
+     * both here and in the file takes the value set here.
+     */
     public boolean saveToFile() {
-        return saveToFile(true);
+        return saveToFile(true, false) == SaveResult.SAVED;
     }
 
-    /** Saves options without showing the first-run location confirmation dialog. */
+    /** Saves options as {@link #saveToFile()} does, without the first-run location confirmation dialog. */
     public boolean saveToFileUnchecked() {
-        return saveToFile(false);
+        return saveToFile(false, false) == SaveResult.SAVED;
     }
 
-    private boolean saveToFile(boolean confirmLocation) {
+    /**
+     * Saves options as {@link #saveToFileUnchecked()} does, unless a key changed here was also changed in the
+     * file since it was read; then nothing is written and the result is {@link SaveResult#CONFLICT}.
+     */
+    public SaveResult saveToFileUncheckedUnlessConflicting() {
+        return saveToFile(false, true);
+    }
+
+    private SaveResult saveToFile(boolean confirmLocation, boolean refuseConflicts) {
         if (!existsOnDisk()
                 && confirmLocation
                 && !AppContext.confirm(
                         "Warning", "Options will be stored here:\n" + getFilePath(), "Continue", "Cancel")) {
-            return false;
+            return SaveResult.FAILED;
         }
         try {
             Path savePath = resolveSavePath(optionsFile.toPath());
@@ -183,29 +242,112 @@ public class Options {
             if (parentDir != null && !Files.exists(parentDir)) {
                 Files.createDirectories(parentDir);
             }
-            String temporaryPrefix = savePath.getFileName().toString();
-            if (temporaryPrefix.length() < 3) {
-                temporaryPrefix = (temporaryPrefix + "___").substring(0, 3);
-            }
-            Path temporary = Files.createTempFile(parentDir, temporaryPrefix, ".tmp");
-            try {
-                Files.writeString(temporary, encodeAllOptions(), StandardCharsets.UTF_8);
-                copyPermissionsIfPossible(savePath, temporary);
-                try {
-                    Files.move(
-                            temporary, savePath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (java.nio.file.AtomicMoveNotSupportedException exception) {
-                    Files.move(temporary, savePath, StandardCopyOption.REPLACE_EXISTING);
+            synchronized (SAVE_MONITOR) {
+                try (FileChannel lockChannel = FileChannel.open(
+                                savePath.resolveSibling(savePath.getFileName() + ".lock"),
+                                StandardOpenOption.CREATE,
+                                StandardOpenOption.WRITE);
+                        FileLock ignored = lockChannel.lock()) {
+                    Options merged = readCurrent(savePath);
+                    if (!mergeChangesInto(merged, refuseConflicts)) {
+                        diagnostics.println("! Options changed elsewhere; not saved: " + optionsFile);
+                        return SaveResult.CONFLICT;
+                    }
+                    writeAtomically(savePath, merged.encodeAllOptions());
                 }
-            } finally {
-                Files.deleteIfExists(temporary);
             }
+            baseline = snapshot();
             diagnostics.println("$ File written:" + optionsFile);
-            return true;
+            return SaveResult.SAVED;
         } catch (IOException e) {
             System.err.println("! Failed to save options: " + e.getMessage());
             e.printStackTrace();
-            return false;
+            return SaveResult.FAILED;
+        }
+    }
+
+    /** What the file holds now, or this instance's values when there is nothing readable to merge into. */
+    private Options readCurrent(Path savePath) {
+        Options current = new Options(optionsFile, diagnostics);
+        try {
+            if (Files.exists(savePath)
+                    && current.decodeAllOptions(Files.readString(savePath, StandardCharsets.UTF_8))) {
+                return current;
+            }
+        } catch (IOException | RuntimeException unreadable) {
+            // Fall through: an unreadable file is replaced as a whole, as it was before saves merged.
+        }
+        return snapshot();
+    }
+
+    /**
+     * Copies every key changed since {@link #baseline} into {@code target}. Returns false, leaving {@code target}
+     * unchanged, when conflicts are refused and the file changed one of those keys to a different value.
+     */
+    private boolean mergeChangesInto(Options target, boolean refuseConflicts) {
+        Options base = baseline == null ? new Options(optionsFile, diagnostics) : baseline;
+        if (refuseConflicts) {
+            for (int index = 0; index < BOOLEAN_OPTIONS_COUNT; index++) {
+                boolean mine = booleanOptions[index];
+                boolean before = base.booleanOptions[index];
+                boolean theirs = target.booleanOptions[index];
+                if (mine != before && theirs != before && theirs != mine) {
+                    return false;
+                }
+            }
+            for (int index = 0; index < INTEGER_OPTIONS_COUNT; index++) {
+                int mine = integerOptions[index];
+                int before = base.integerOptions[index];
+                int theirs = target.integerOptions[index];
+                if (mine != before && theirs != before && theirs != mine) {
+                    return false;
+                }
+            }
+            for (int index = 0; index < STRING_OPTIONS_COUNT; index++) {
+                String mine = stringOptions[index];
+                String before = base.stringOptions[index];
+                String theirs = target.stringOptions[index];
+                if (!areStringsEqual(mine, before)
+                        && !areStringsEqual(theirs, before)
+                        && !areStringsEqual(theirs, mine)) {
+                    return false;
+                }
+            }
+        }
+        for (int index = 0; index < BOOLEAN_OPTIONS_COUNT; index++) {
+            if (booleanOptions[index] != base.booleanOptions[index]) {
+                target.booleanOptions[index] = booleanOptions[index];
+            }
+        }
+        for (int index = 0; index < INTEGER_OPTIONS_COUNT; index++) {
+            if (integerOptions[index] != base.integerOptions[index]) {
+                target.integerOptions[index] = integerOptions[index];
+            }
+        }
+        for (int index = 0; index < STRING_OPTIONS_COUNT; index++) {
+            if (!areStringsEqual(stringOptions[index], base.stringOptions[index])) {
+                target.stringOptions[index] = stringOptions[index];
+            }
+        }
+        return true;
+    }
+
+    private static void writeAtomically(Path savePath, String content) throws IOException {
+        String temporaryPrefix = savePath.getFileName().toString();
+        if (temporaryPrefix.length() < 3) {
+            temporaryPrefix = (temporaryPrefix + "___").substring(0, 3);
+        }
+        Path temporary = Files.createTempFile(savePath.getParent(), temporaryPrefix, ".tmp");
+        try {
+            Files.writeString(temporary, content, StandardCharsets.UTF_8);
+            copyPermissionsIfPossible(savePath, temporary);
+            try {
+                Files.move(temporary, savePath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException exception) {
+                Files.move(temporary, savePath, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 
@@ -249,6 +391,9 @@ public class Options {
                 diagnostics.println("$ File read:" + optionsFile);
             }
             boolean loaded = decodeAllOptions(content);
+            if (loaded) {
+                baseline = snapshot();
+            }
             if (announce && !loaded) {
                 diagnostics.println("! Options file is outdated. Could not load.");
             }
