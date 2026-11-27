@@ -396,7 +396,7 @@ public final class Cli implements Callable<Integer> {
                                 output,
                                 refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
                 output.printResults(results, CliOutput.ResultView.RENAME_PREVIEW);
-                if (!apply && format == Format.TABLE) {
+                if (!apply && format == Format.TABLE && !results.isEmpty()) {
                     long changes = results.stream()
                             .filter(result -> result.target != null && !result.source.equals(result.target))
                             .mapToLong(result -> 1L + result.companionMoves.size())

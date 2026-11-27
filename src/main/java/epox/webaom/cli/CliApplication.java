@@ -284,11 +284,19 @@ public final class CliApplication implements AutoCloseable {
         return rules;
     }
 
-    public List<Path> discover(List<Path> inputs) throws CliException {
+    /**
+     * Resolves the inputs to the files to work on. A readable directory with nothing supported in it is zero
+     * work, not a failure: the result is empty and stderr says which input held nothing.
+     */
+    public List<Path> discover(List<Path> inputs, CliOutput output) throws CliException {
         try {
             List<Path> files = discovery.discover(inputs, extensions);
             if (files.isEmpty()) {
-                throw new CliException("No supported files found.", 1);
+                List<String> names = new ArrayList<>();
+                for (Path input : inputs) {
+                    names.add(input.toAbsolutePath().normalize().toString());
+                }
+                output.notice("No supported files in " + String.join(", ", names) + ".");
             }
             return files;
         } catch (IOException exception) {
@@ -299,7 +307,7 @@ public final class CliApplication implements AutoCloseable {
     public List<CliFileResult> hash(List<Path> inputs, EnumSet<FileHasher.Algorithm> algorithms, CliOutput output)
             throws CliException {
         List<CliFileResult> results = new ArrayList<>();
-        for (Path file : discover(inputs)) {
+        for (Path file : discover(inputs, output)) {
             CliFileResult result = new CliFileResult(file);
             try {
                 output.progress("Hashing", file);
@@ -337,7 +345,7 @@ public final class CliApplication implements AutoCloseable {
      */
     public List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh) throws CliException {
         List<CliFileResult> results = new ArrayList<>();
-        List<Path> files = discover(inputs);
+        List<Path> files = discover(inputs, output);
         for (int index = 0; index < files.size(); index++) {
             CliFileResult result = new CliFileResult(files.get(index));
             results.add(result);
@@ -809,6 +817,9 @@ public final class CliApplication implements AutoCloseable {
         // this is a remote refresh rather than a full re-hash.
         List<CliFileResult> results =
                 identify(inputs, output, action == MylistAction.STATUS ? Refresh.NONE : Refresh.REMOTE);
+        if (results.isEmpty()) {
+            return results;
+        }
         if (action != MylistAction.STATUS) {
             connection();
         }

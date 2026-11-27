@@ -747,6 +747,38 @@ class CliTest {
         assertTrue(errBuffer.toString().contains("did take effect"));
     }
 
+    @Test
+    void anEmptyInboxIsZeroWorkInEveryFormat() throws Exception {
+        Path inbox = Files.createDirectory(temporaryDirectory.resolve("empty inbox"));
+        Files.writeString(inbox.resolve("notes.txt"), "not a video");
+        Path config = temporaryDirectory.resolve("empty-inbox-config");
+
+        Invocation json = invoke("hash", inbox.toString(), "--config", config.toString(), "--format", "json");
+        Invocation jsonl = invoke("hash", inbox.toString(), "--config", config.toString(), "--format", "jsonl");
+
+        assertEquals(0, json.exitCode());
+        assertEquals("[]", json.out().trim());
+        assertTrue(json.err().contains("No supported files in " + inbox.toAbsolutePath() + "."));
+        assertEquals(0, jsonl.exitCode());
+        assertTrue(jsonl.out().isEmpty());
+    }
+
+    @Test
+    void anEmptyInboxNeedsNoAniDBLogin() throws Exception {
+        Path inbox = Files.createDirectory(temporaryDirectory.resolve("empty-mylist-inbox"));
+        Path config = temporaryDirectory.resolve("empty-mylist-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + temporaryDirectory.resolve("empty.sqlite"));
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation invocation =
+                invoke("mylist", "add", inbox.toString(), "--config", config.toString(), "--format", "json");
+
+        assertEquals(0, invocation.exitCode());
+        assertEquals("[]", invocation.out().trim());
+        assertFalse(invocation.err().contains("credentials"));
+    }
+
     private static Invocation invoke(String... arguments) {
         StringWriter outBuffer = new StringWriter();
         StringWriter errBuffer = new StringWriter();

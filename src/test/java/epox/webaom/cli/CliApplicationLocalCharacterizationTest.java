@@ -16,7 +16,6 @@ package epox.webaom.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -38,13 +37,21 @@ class CliApplicationLocalCharacterizationTest {
     Path tempDir;
 
     @Test
-    void discoverReportsAnEmptySupportedFileSetAsACommandFailure() {
+    void discoverTreatsADirectoryWithoutSupportedFilesAsZeroWork() throws Exception {
         CliApplication application = localApplication();
+        StringWriter err = new StringWriter();
+        CliOutput output = new CliOutput(
+                new PrintWriter(new StringWriter(), true),
+                new PrintWriter(err, true),
+                CliOutput.Format.JSON,
+                false,
+                false);
 
-        CliException failure = assertThrows(CliException.class, () -> application.discover(List.of(tempDir)));
+        List<Path> files = application.discover(List.of(tempDir), output);
 
-        assertEquals(1, failure.exitCode());
-        assertEquals("No supported files found.", failure.getMessage());
+        assertTrue(files.isEmpty());
+        assertTrue(err.toString()
+                .contains("No supported files in " + tempDir.toAbsolutePath().normalize() + "."));
     }
 
     @Test
