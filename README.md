@@ -66,12 +66,21 @@ The CLI uses the desktop application's configuration, database, AniDB credential
 
 ### Running the CLI
 
-Both JARs include the CLI. Use the lite JAR with SQLite or the full JAR with PostgreSQL or MySQL:
+Every package includes the CLI. The packages don't add it to `PATH`, so run it by its full path:
 
-```bash
-java -jar webaom-2.6.0-lite.jar --help
-java -jar webaom-2.6.0-full.jar --help
-```
+| Package        | Command                                                 |
+| -------------- | ------------------------------------------------------- |
+| Windows        | `"C:\Program Files\WebAOM\webaom-cli.exe" --help`       |
+| macOS          | `/Applications/WebAOM.app/Contents/MacOS/WebAOM --help` |
+| Linux (Debian) | `/opt/webaom/bin/WebAOM --help`                         |
+| Linux AppImage | `./WebAOM-2.6.0-x86_64.AppImage --help`                 |
+| JAR            | `java -jar webaom-2.6.0-lite.jar --help`                |
+
+- **Windows.** Use `webaom-cli.exe` from Command Prompt or PowerShell. `WebAOM.exe` in the same folder is the desktop app and shows no command output. In PowerShell, put `&` before the quoted path. If you picked another folder during installation, use that folder instead.
+- **AppImage.** Make the file executable first with `chmod +x WebAOM-2.6.0-x86_64.AppImage`.
+- **JAR.** Use the lite JAR with SQLite or the full JAR with PostgreSQL or MySQL.
+
+Started without arguments, the JAR, the AppImage and the Debian launcher open the desktop app. On a computer with no display, such as a NAS over SSH, they print the CLI help instead.
 
 ## Configuration
 
