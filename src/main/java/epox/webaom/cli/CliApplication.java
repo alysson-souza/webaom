@@ -843,29 +843,24 @@ public final class CliApplication implements AutoCloseable {
 
     public List<CliFileResult> mylist(
             List<Path> inputs, MylistAction action, MylistOverrides overrides, CliOutput output) throws CliException {
-        // STATUS answers from the local database so it works offline; ADD and REMOVE re-query
-        // AniDB first so they act on the current MyList entry. The cached hash stays valid, so
-        // this is a remote refresh rather than a full re-hash.
-        List<CliFileResult> results =
-                identify(inputs, output, action == MylistAction.STATUS ? Refresh.NONE : Refresh.REMOTE);
+        if (action == MylistAction.STATUS) {
+            return mylistStatus(inputs, output);
+        }
+        // ADD and REMOVE re-query AniDB first so they act on the current MyList entry. The cached
+        // hash stays valid, so this is a remote refresh rather than a full re-hash.
+        List<CliFileResult> results = identify(inputs, output, Refresh.REMOTE);
         if (results.isEmpty()) {
             return results;
         }
-        if (action != MylistAction.STATUS) {
-            connection();
-        }
+        connection();
         Mylist defaults = mylistDefaults(overrides);
         for (int index = 0; index < results.size(); index++) {
             CliFileResult result = results.get(index);
-            if (!canContinueAfterIdentify(result, action == MylistAction.STATUS)) {
+            if (!canContinueAfterIdentify(result, false)) {
                 continue;
             }
             try {
                 switch (action) {
-                    case STATUS ->
-                        result.status = result.job.mylistId > 0
-                                ? CliFileResult.Status.MYLIST_PRESENT
-                                : CliFileResult.Status.MYLIST_ABSENT;
                     case ADD -> {
                         AniDBFileClient.MylistAddOutcome outcome =
                                 connection.addOrEditMylistEntry(result.job, defaults);
@@ -918,6 +913,34 @@ public final class CliApplication implements AutoCloseable {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);
             }
+        }
+        return results;
+    }
+
+    /**
+     * Reports MyList membership as WebAOM last saw it. This reads only the database: nothing is hashed and
+     * AniDB is never contacted, so a file WebAOM has not identified is reported as not cached.
+     */
+    private List<CliFileResult> mylistStatus(List<Path> inputs, CliOutput output) throws CliException {
+        List<CliFileResult> results = new ArrayList<>();
+        for (Path file : discover(inputs, output)) {
+            CliFileResult result = new CliFileResult(file);
+            results.add(result);
+            Job job = AppContext.jobs.add(file.toFile());
+            if (job == null) {
+                result.status = CliFileResult.Status.FAILED;
+                result.message = "File is already queued.";
+                continue;
+            }
+            result.job = job;
+            if (!isIdentified(job)) {
+                result.status = CliFileResult.Status.NOT_CACHED;
+                result.message = "WebAOM has no identification stored for this file. Run `"
+                        + LaunchedCommand.command("identify") + "` to look it up.";
+                continue;
+            }
+            result.hashes = jobHashes(job);
+            result.status = job.mylistId > 0 ? CliFileResult.Status.MYLIST_PRESENT : CliFileResult.Status.MYLIST_ABSENT;
         }
         return results;
     }

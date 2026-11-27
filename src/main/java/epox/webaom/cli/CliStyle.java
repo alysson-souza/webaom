@@ -135,7 +135,8 @@ final class CliStyle {
         if (status == CliFileResult.Status.RENAME_PLANNED
                 || status == CliFileResult.Status.MOVE_PLANNED
                 || status == CliFileResult.Status.UNCHANGED
-                || status == CliFileResult.Status.MYLIST_ABSENT) {
+                || status == CliFileResult.Status.MYLIST_ABSENT
+                || status == CliFileResult.Status.NOT_CACHED) {
             return warning(display);
         }
         return success(display);

@@ -37,6 +37,7 @@ public final class CliFileResult {
         MYLIST_REMOVED,
         MYLIST_PRESENT,
         MYLIST_ABSENT,
+        NOT_CACHED,
         FAILED
     }
 

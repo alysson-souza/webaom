@@ -545,7 +545,8 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "status",
-            description = "Report whether each file is in MyList, as last seen by WebAOM.",
+            description = "Report whether each file is in MyList, as last seen by WebAOM. Only WebAOM's "
+                    + "database is read; a file it has not identified yet is reported as not cached.",
             mixinStandardHelpOptions = true)
     static final class MylistStatusCommand extends MylistFileCommand {
         @Override

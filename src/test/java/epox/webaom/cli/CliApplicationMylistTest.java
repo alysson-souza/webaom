@@ -17,13 +17,16 @@
 package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -151,8 +154,9 @@ class CliApplicationMylistTest {
     }
 
     @Test
-    void statusReportsCachedMylistPresenceWithoutMutatingTheEntry() throws Exception {
-        AniDBFileClient client = identifiedClient(321);
+    void statusReportsStoredMylistPresenceWithoutContactingAniDB() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        storedIdentification(321);
 
         CliFileResult result = application(client)
                 .mylist(
@@ -164,12 +168,34 @@ class CliApplicationMylistTest {
 
         assertEquals(CliFileResult.Status.MYLIST_PRESENT, result.status);
         assertEquals(321, result.job.mylistId);
+        verify(client, never()).connect();
+    }
+
+    @Test
+    void statusOfAFileWebAOMHasNeverSeenIsNotCachedAndNeedsNoLogin() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        when(AppContext.databaseManager.getJob(any(Job.class), eq(false))).thenReturn(-1);
+        AniDBFileClient client = mock(AniDBFileClient.class);
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.STATUS,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.NOT_CACHED, result.status);
+        assertFalse(result.failed());
+        assertTrue(result.hashes.isEmpty());
+        verify(client, never()).connect();
     }
 
     @Test
     void statusAndRemoveReportAnAbsentMylistEntry() throws Exception {
-        AniDBFileClient statusClient = identifiedClient();
-        CliFileResult status = application(statusClient)
+        storedIdentification(0);
+        CliFileResult status = application(mock(AniDBFileClient.class))
                 .mylist(
                         List.of(mediaFile()),
                         CliApplication.MylistAction.STATUS,
@@ -179,6 +205,7 @@ class CliApplicationMylistTest {
         assertEquals(CliFileResult.Status.MYLIST_ABSENT, status.status);
 
         AppContext.jobs = new JobList();
+        AppContext.databaseManager = mock(DatabaseManager.class);
         AniDBFileClient removeClient = identifiedClient();
         CliFileResult remove = application(removeClient)
                 .mylist(
@@ -344,6 +371,22 @@ class CliApplicationMylistTest {
         });
         when(AppContext.databaseManager.update(anyInt(), any(), anyInt())).thenReturn(true);
         return client;
+    }
+
+    /** Makes the database return a complete stored identification for any file the job list loads. */
+    private static void storedIdentification(int mylistEntryId) {
+        when(AppContext.databaseManager.getJob(any(Job.class), eq(false))).thenAnswer(invocation -> {
+            Job job = invocation.getArgument(0);
+            AniDBFile file = new AniDBFile(4242);
+            file.setFileId(4242);
+            file.setAnime(new Anime(10));
+            file.setEpisode(new Episode(20));
+            file.setGroup(new Group(30));
+            job.anidbFile = file;
+            job.mylistId = mylistEntryId;
+            job.ed2kHash = "stored-ed2k";
+            return Job.FINISHED;
+        });
     }
 
     private static String[] fileFields() {

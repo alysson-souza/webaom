@@ -15,6 +15,7 @@ Unreleased:
 *Command line: a folder with no video files in it, such as an empty inbox on a quiet night, is no longer reported as a failure. The command exits successfully, prints an empty result list for JSON, and notes which folder was empty.
 *Command line: a file is reported as unknown only when AniDB says it has no such file. When AniDB has a server problem or sends a reply WebAOM can't read, the lookup is reported as failed with the reason, and what WebAOM already knew about the file is kept.
 *Command line: when a refresh finds that AniDB no longer has a file, WebAOM forgets the old match and MyList entry for it, so neither the JSON output nor later runs report the outdated identification.
+*Command line: `mylist status` works entirely offline. It no longer hashes files or asks for your AniDB login, and a file WebAOM hasn't identified yet is reported as "not cached" instead of being looked up.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
