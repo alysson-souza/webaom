@@ -544,10 +544,8 @@ public final class Cli implements Callable<Integer> {
             description = "Hash each file and look it up on AniDB, storing what it reports.",
             mixinStandardHelpOptions = true)
     static final class IdentifyCommand extends FileCommand {
-        @Option(
-                names = "--refresh",
-                description = "Re-hash the files and look them up again, replacing the stored result.")
-        private boolean refresh;
+        @Mixin
+        private RefreshOption refreshOption;
 
         @Override
         public Integer call() throws Exception {
@@ -559,8 +557,7 @@ public final class Cli implements Callable<Integer> {
                         output,
                         CliOutput.ResultView.IDENTIFY,
                         root.cancellation(application),
-                        () -> application.identify(
-                                paths, output, refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
+                        () -> application.identify(paths, output, refreshOption.refresh()));
                 return resultCode(results);
             }
         }
@@ -578,35 +575,22 @@ public final class Cli implements Callable<Integer> {
         @Option(names = "--move", description = "Include the move rules, so --apply relocates the files as well.")
         private boolean move;
 
-        @Option(
-                names = "--rules",
-                paramLabel = "FILE",
-                description = "Use the rules in FILE for this run; the saved rules are not modified.")
-        private Path rulesFile;
+        @Mixin
+        private RulesFileOption rulesOption;
 
-        @Option(
-                names = "--refresh",
-                description = "Re-hash the files and look them up again, replacing the stored result.")
-        private boolean refresh;
+        @Mixin
+        private RefreshOption refreshOption;
 
-        @Option(
-                names = "--follow-links",
-                description = "Rename the files symlinks point to, with their companions, and scan linked "
-                        + "directories. Without it, a file symlink is renamed in its own directory, never moved, "
-                        + "and directory symlinks are skipped.")
-        private boolean followLinks;
+        @Mixin
+        private FollowLinksOption followLinksOption;
 
         @Override
         public Integer call() throws Exception {
             Cli root = root();
             CliOutput output = root.output(spec);
-            RuleDocument override = null;
-            if (rulesFile != null) {
-                override = RuleDocument.parse(readFile(rulesFile));
-            }
+            RuleDocument rules = rulesOption.read();
             List<Path> paths = paths(output);
             try (CliApplication application = root.open(true)) {
-                RuleDocument rules = override;
                 List<CliFileResult> results = runFiles(
                         output,
                         CliOutput.ResultView.RENAME_PREVIEW,
@@ -617,8 +601,8 @@ public final class Cli implements Callable<Integer> {
                                 apply,
                                 rules,
                                 output,
-                                refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE,
-                                followLinks));
+                                refreshOption.refresh(),
+                                followLinksOption.followLinks));
                 if (!apply && !results.isEmpty()) {
                     long changes = plannedChangeCount(results);
                     output.notice("Preview only. Run again with --apply to change " + changes + " file"
@@ -717,26 +701,8 @@ public final class Cli implements Callable<Integer> {
                     + "is, unless field options are given; then only those fields change.",
             mixinStandardHelpOptions = true)
     static final class MylistAddCommand extends MylistFileCommand {
-        @Option(
-                names = "--watched",
-                negatable = true,
-                description = "Mark the files watched, or --no-watched for unwatched.")
-        private Boolean watched;
-
-        @Option(
-                names = "--state",
-                paramLabel = "STATE",
-                description = "Where the file is kept: ${COMPLETION-CANDIDATES}.")
-        private MylistState state;
-
-        @Option(names = "--source", paramLabel = "TEXT", description = "Where the file came from.")
-        private String source;
-
-        @Option(names = "--storage", paramLabel = "TEXT", description = "Medium the file is kept on.")
-        private String storage;
-
-        @Option(names = "--other", paramLabel = "TEXT", description = "Free-text note on the entry.")
-        private String other;
+        @Mixin
+        private MylistFieldOptions fields;
 
         @Override
         protected MylistAction action() {
@@ -745,7 +711,7 @@ public final class Cli implements Callable<Integer> {
 
         @Override
         protected MylistOverrides overrides() {
-            return new MylistOverrides(watched, state == null ? null : state.apiValue, source, storage, other);
+            return fields.overrides();
         }
     }
 
@@ -771,6 +737,70 @@ public final class Cli implements Callable<Integer> {
         protected MylistAction action() {
             return MylistAction.STATUS;
         }
+    }
+
+    /** The MyList field flags, shared by {@code mylist add} and {@code process}. A flag not given is null. */
+    static final class MylistFieldOptions {
+        @Option(
+                names = "--watched",
+                negatable = true,
+                description = "Mark the files watched, or --no-watched for unwatched.")
+        Boolean watched;
+
+        @Option(
+                names = "--state",
+                paramLabel = "STATE",
+                description = "Where the file is kept: ${COMPLETION-CANDIDATES}.")
+        MylistState state;
+
+        @Option(names = "--source", paramLabel = "TEXT", description = "Where the file came from.")
+        String source;
+
+        @Option(names = "--storage", paramLabel = "TEXT", description = "Medium the file is kept on.")
+        String storage;
+
+        @Option(names = "--other", paramLabel = "TEXT", description = "Free-text note on the entry.")
+        String other;
+
+        MylistOverrides overrides() {
+            return new MylistOverrides(watched, state == null ? null : state.apiValue, source, storage, other);
+        }
+    }
+
+    /** {@code --rules FILE}, shared by {@code rename} and {@code process}. */
+    static final class RulesFileOption {
+        @Option(
+                names = "--rules",
+                paramLabel = "FILE",
+                description = "Use the rules in FILE for this run; the saved rules are not modified.")
+        Path file;
+
+        /** The rules FILE holds, or null without {@code --rules}. Called before any file is read or hashed. */
+        RuleDocument read() throws CliException {
+            return file == null ? null : RuleDocument.parse(readFile(file));
+        }
+    }
+
+    /** {@code --refresh}, shared by the commands that identify files. */
+    static final class RefreshOption {
+        @Option(
+                names = "--refresh",
+                description = "Re-hash the files and look them up again, replacing the stored result.")
+        boolean refresh;
+
+        CliApplication.Refresh refresh() {
+            return refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE;
+        }
+    }
+
+    /** {@code --follow-links}, shared by the commands that rename files. */
+    static final class FollowLinksOption {
+        @Option(
+                names = "--follow-links",
+                description = "Rename the files symlinks point to, with their companions, and scan linked "
+                        + "directories. Without it, a file symlink is renamed in its own directory, never moved, "
+                        + "and directory symlinks are skipped.")
+        boolean followLinks;
     }
 
     enum MylistState {
