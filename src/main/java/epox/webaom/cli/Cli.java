@@ -65,6 +65,7 @@ import picocli.CommandLine.Spec;
             Cli.RulesCommand.class,
             Cli.ConfigCommand.class,
             Cli.LoginCommand.class,
+            Cli.LogoutCommand.class,
             Cli.DoctorCommand.class,
             Cli.DbCommand.class
         })
@@ -1573,6 +1574,36 @@ public final class Cli implements Callable<Integer> {
             application.options().setString(Options.STR_USERNAME, credentials.get(true));
             if (!application.options().saveToFileUnchecked()) {
                 throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
+            }
+        }
+    }
+
+    @Command(
+            name = "logout",
+            description = "Remove the saved AniDB password and API key from the configuration, and turn off "
+                    + "\"store password\" in the desktop app. The username is kept.",
+            mixinStandardHelpOptions = true)
+    static final class LogoutCommand extends SimpleCommand {
+        @Override
+        public Integer call() throws Exception {
+            Cli root = root();
+            CliOutput output = root.output(spec);
+            try (CliApplication application = root.open(false)) {
+                Options options = application.options();
+                String stored = options.existsOnDisk() ? options.getString(Options.STR_USERNAME) : null;
+                String username = stored == null ? "" : stored.split(":", -1)[0];
+                if (stored == null || stored.equals(username)) {
+                    output.printSuccess("No AniDB password is saved.");
+                    return 0;
+                }
+                options.setString(Options.STR_USERNAME, username);
+                options.setBoolean(Options.BOOL_STORE_PASSWORD, false);
+                if (!options.saveToFileUnchecked()) {
+                    throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
+                }
+                output.printSuccess("Logged out: removed the saved AniDB password and API key"
+                        + (username.isBlank() ? "." : " for " + username + "."));
+                return 0;
             }
         }
     }

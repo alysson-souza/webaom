@@ -233,6 +233,53 @@ class CliLoginTest {
         assertEquals("new-secret", saved(config).password);
     }
 
+    @Test
+    void logoutRemovesTheSavedPasswordAndKeyAndKeepsEverythingElse() throws Exception {
+        Path config = temporaryDirectory.resolve("logout-config");
+        Options options = new Options(config);
+        options.setBoolean(Options.BOOL_STORE_PASSWORD, true);
+        options.setString(Options.STR_USERNAME, new UserPass("alice", "secret", "api-key").get(true));
+        options.setString(Options.STR_HOST_URL, "api.example.test");
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation invocation = invoke(null, "logout", "--config", config.toString());
+
+        assertEquals(0, invocation.exitCode(), invocation.err());
+        assertTrue(invocation.out().contains("Logged out: removed the saved AniDB password and API key for alice."));
+        Options loaded = new Options(config);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals("alice", loaded.getString(Options.STR_USERNAME));
+        assertFalse(loaded.getBoolean(Options.BOOL_STORE_PASSWORD));
+        assertEquals("api.example.test", loaded.getString(Options.STR_HOST_URL));
+    }
+
+    @Test
+    void logoutAlsoRemovesALoginThatCanNoLongerBeRead() throws Exception {
+        Path config = temporaryDirectory.resolve("logout-unreadable-config");
+        Options options = new Options(config);
+        options.setBoolean(Options.BOOL_STORE_PASSWORD, true);
+        options.setString(Options.STR_USERNAME, "alice:NOTREADABLEUNDERANYKEY:");
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation invocation = invoke(null, "logout", "--config", config.toString());
+
+        assertEquals(0, invocation.exitCode(), invocation.err());
+        Options loaded = new Options(config);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals("alice", loaded.getString(Options.STR_USERNAME));
+    }
+
+    @Test
+    void logoutWithNothingSavedChangesNothing() {
+        Path config = temporaryDirectory.resolve("logout-missing-config");
+
+        Invocation invocation = invoke(null, "logout", "--config", config.toString());
+
+        assertEquals(0, invocation.exitCode(), invocation.err());
+        assertTrue(invocation.out().contains("No AniDB password is saved."), invocation.out());
+        assertFalse(Files.exists(config));
+    }
+
     private Path configWithSavedLogin(String name) {
         Path config = temporaryDirectory.resolve(name);
         Options options = new Options(config);
