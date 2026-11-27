@@ -774,6 +774,123 @@ class CliTest {
     }
 
     @Test
+    void rulesSetValidatesAndSavesARulesFileWithoutAnEditor() throws Exception {
+        Path config = temporaryDirectory.resolve("rules-set-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_HOST_URL, "api.example.test");
+        assertTrue(options.saveToFileUnchecked());
+        Path rules = Files.writeString(
+                temporaryDirectory.resolve("rules.conf"), "[rename]\nDO ADD 'from-file'\n[move]\n# none\n");
+
+        Invocation invocation = invoke("rules", "set", rules.toString(), "--config", config.toString());
+
+        assertEquals(0, invocation.exitCode());
+        assertTrue(invocation.out().contains("Rules saved."));
+        Options loaded = new Options(config);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals("DO ADD 'from-file'", loaded.getString(Options.STR_RENAME_RULES));
+        assertEquals("# none", loaded.getString(Options.STR_MOVE_RULES));
+        assertEquals("api.example.test", loaded.getString(Options.STR_HOST_URL));
+    }
+
+    @Test
+    void rulesSetReadsStandardInputForDash() throws Exception {
+        Path config = temporaryDirectory.resolve("rules-set-stdin-config");
+
+        Invocation invocation =
+                invokeWithInput("[rename]\nDO ADD 'from-stdin'\n", "rules", "set", "-", "--config", config.toString());
+
+        assertEquals(0, invocation.exitCode());
+        Options loaded = new Options(config);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals("DO ADD 'from-stdin'", loaded.getString(Options.STR_RENAME_RULES));
+    }
+
+    @Test
+    void rulesSetRejectsInvalidRulesAndKeepsTheSavedOnes() throws Exception {
+        Path config = temporaryDirectory.resolve("rules-set-invalid-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_RENAME_RULES, "DO ADD 'kept'");
+        assertTrue(options.saveToFileUnchecked());
+        byte[] before = Files.readAllBytes(config);
+        Path rules =
+                Files.writeString(temporaryDirectory.resolve("bad-rules.conf"), "[rename]\nIF A(Test) ADD 'bad'\n");
+
+        Invocation invocation = invoke("rules", "set", rules.toString(), "--config", config.toString());
+
+        assertEquals(1, invocation.exitCode());
+        assertTrue(invocation.err().contains("line 2"));
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(config)));
+    }
+
+    @Test
+    void loginStoresCredentialsFromFilesAndStandardInputWithoutATerminal() throws Exception {
+        Path config = temporaryDirectory.resolve("login-files-config");
+        Path passwordFile = Files.writeString(temporaryDirectory.resolve("anidb-password"), "pass word\n");
+        try {
+            Invocation invocation = invokeWithInput(
+                    "api-key\n",
+                    "login",
+                    "--username",
+                    "alice",
+                    "--password-file",
+                    passwordFile.toString(),
+                    "--api-key-file",
+                    "-",
+                    "--config",
+                    config.toString());
+
+            assertEquals(0, invocation.exitCode());
+            assertTrue(invocation.out().contains("Credentials saved for alice."));
+            assertFalse(invocation.out().contains("pass word"));
+            Options loaded = new Options(config);
+            assertTrue(loaded.loadFromFileQuietly());
+            assertTrue(loaded.getBoolean(Options.BOOL_STORE_PASSWORD));
+            epox.util.UserPass stored = new epox.util.UserPass(null, null, null);
+            stored.set(loaded.getString(Options.STR_USERNAME));
+            assertEquals("alice", stored.username);
+            assertEquals("pass word", stored.password);
+            assertEquals("api-key", stored.apiKey);
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
+    @Test
+    void loginAcceptsStandardInputForOnlyOneSecret() {
+        Path config = temporaryDirectory.resolve("login-two-stdin-config");
+
+        Invocation invocation = invokeWithInput(
+                "secret\nkey\n",
+                "login",
+                "--username",
+                "alice",
+                "--password-file",
+                "-",
+                "--api-key-file",
+                "-",
+                "--config",
+                config.toString());
+
+        assertEquals(2, invocation.exitCode());
+        assertTrue(invocation.err().contains("Only one of --password-file and --api-key-file can read standard input"));
+        assertTrue(Files.notExists(config));
+    }
+
+    @Test
+    void loginFromAPasswordFileWithoutAUsernameIsAUsageError() throws Exception {
+        Path config = temporaryDirectory.resolve("login-no-username-config");
+        Path passwordFile = Files.writeString(temporaryDirectory.resolve("password-only"), "secret");
+
+        Invocation invocation =
+                invoke("login", "--password-file", passwordFile.toString(), "--config", config.toString());
+
+        assertEquals(2, invocation.exitCode());
+        assertTrue(invocation.err().contains("--username"));
+        assertTrue(Files.notExists(config));
+    }
+
+    @Test
     void loginInterruptsAtEveryPromptWithoutSavingPartialCredentials() throws Exception {
         for (int prompt = 0; prompt < 3; prompt++) {
             Path config = temporaryDirectory.resolve("login-cancel-" + prompt);
@@ -909,6 +1026,17 @@ class CliTest {
         StringWriter outBuffer = new StringWriter();
         StringWriter errBuffer = new StringWriter();
         int exitCode = Cli.execute(new PrintWriter(outBuffer, true), new PrintWriter(errBuffer, true), arguments);
+        return new Invocation(exitCode, outBuffer.toString(), errBuffer.toString());
+    }
+
+    private static Invocation invokeWithInput(String standardInput, String... arguments) {
+        StringWriter outBuffer = new StringWriter();
+        StringWriter errBuffer = new StringWriter();
+        int exitCode = Cli.execute(
+                new PrintWriter(outBuffer, true),
+                new PrintWriter(errBuffer, true),
+                new java.io.ByteArrayInputStream(standardInput.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                arguments);
         return new Invocation(exitCode, outBuffer.toString(), errBuffer.toString());
     }
 

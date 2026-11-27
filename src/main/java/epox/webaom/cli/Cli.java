@@ -29,6 +29,7 @@ import epox.webaom.cli.CliOutput.Format;
 import epox.webaom.cli.CliStyle.Mode;
 import epox.webaom.util.PlatformPaths;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
@@ -108,6 +109,7 @@ public final class Cli implements Callable<Integer> {
 
     private boolean interactive;
     private CliPrompt.Factory promptFactory = CliPrompt::open;
+    private InputStream standardInput = System.in;
 
     @Override
     public Integer call() {
@@ -135,11 +137,26 @@ public final class Cli implements Callable<Integer> {
         return execute(out, err, interactive, CliPrompt::open, args);
     }
 
+    static int execute(PrintWriter out, PrintWriter err, InputStream standardInput, String... args) {
+        return execute(out, err, false, CliPrompt::open, standardInput, args);
+    }
+
     static int execute(
             PrintWriter out, PrintWriter err, boolean interactive, CliPrompt.Factory promptFactory, String... args) {
+        return execute(out, err, interactive, promptFactory, System.in, args);
+    }
+
+    private static int execute(
+            PrintWriter out,
+            PrintWriter err,
+            boolean interactive,
+            CliPrompt.Factory promptFactory,
+            InputStream standardInput,
+            String... args) {
         Cli root = new Cli();
         root.interactive = interactive;
         root.promptFactory = promptFactory;
+        root.standardInput = standardInput;
         CommandLine commandLine = new CommandLine(root);
         // Usage lines and hints name the command the user actually ran (JAR, AppImage, native launcher).
         commandLine.setCommandName(LaunchedCommand.current());
@@ -253,6 +270,23 @@ public final class Cli implements Callable<Integer> {
             throw new CliException(command + " requires an interactive terminal.", CliExitCode.USAGE);
         }
         return promptFactory.open(style());
+    }
+
+    /**
+     * Reads a named input whole: standard input for {@code -}, the file otherwise. A file that can't be read is a
+     * usage error, like any other named path that doesn't exist.
+     */
+    private String readInput(String source) throws CliException {
+        try {
+            if ("-".equals(source)) {
+                return new String(standardInput.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            return Files.readString(Path.of(source), StandardCharsets.UTF_8);
+        } catch (IOException | java.nio.file.InvalidPathException exception) {
+            String name = "-".equals(source) ? "standard input" : source;
+            throw new CliException(
+                    "Can't read " + name + ": " + usefulMessage(exception), CliExitCode.USAGE, exception);
+        }
     }
 
     private String readConfirmation(String prompt) {
@@ -579,7 +613,12 @@ public final class Cli implements Callable<Integer> {
             name = "rules",
             description = "Inspect, edit, and validate the rename and move rules.",
             mixinStandardHelpOptions = true,
-            subcommands = {RulesShowCommand.class, RulesEditCommand.class, RulesCheckCommand.class})
+            subcommands = {
+                RulesShowCommand.class,
+                RulesEditCommand.class,
+                RulesSetCommand.class,
+                RulesCheckCommand.class
+            })
     static final class RulesCommand implements Callable<Integer> {
         @Spec
         private CommandSpec spec;
@@ -640,6 +679,35 @@ public final class Cli implements Callable<Integer> {
                 }
             }
             output.printSuccess("Rules are valid.");
+            return 0;
+        }
+    }
+
+    @Command(
+            name = "set",
+            description = "Validate a rules document and save it as the active rules, without an editor.",
+            mixinStandardHelpOptions = true)
+    static final class RulesSetCommand extends SimpleCommand {
+        @Parameters(
+                paramLabel = "FILE",
+                description = "Rules document in the format 'rules show' prints; - reads standard input.")
+        private String rulesFile;
+
+        @Override
+        public Integer call() throws Exception {
+            Cli root = root();
+            CliOutput output = root.output(spec);
+            // Invalid rules fail here, before the configuration is opened, so the saved rules stay as they were.
+            RuleDocument document = RuleDocument.parse(root.readInput(rulesFile));
+            try (CliApplication application = root.open(false)) {
+                application.rules().setRenameRules(document.renameRules());
+                application.rules().setMoveRules(document.moveRules());
+                application.rules().saveToOptions(application.options());
+                if (!application.options().saveToFileUnchecked()) {
+                    throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
+                }
+            }
+            output.printSuccess("Rules saved.");
             return 0;
         }
     }
@@ -881,39 +949,95 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "login",
-            description = "Prompt for AniDB credentials and store them in the configuration.",
+            description = "Store AniDB credentials in the configuration. Prompts for whatever the options don't give; "
+                    + "with --password-file it runs without a terminal.",
             mixinStandardHelpOptions = true)
     static final class LoginCommand extends SimpleCommand {
+        @Option(names = "--username", paramLabel = "NAME", description = "AniDB username.")
+        private String username;
+
+        @Option(
+                names = "--password-file",
+                paramLabel = "FILE",
+                description = "Read the password from the first line of FILE; - reads standard input. Needs "
+                        + "--username. Keeps the password out of the command line.")
+        private String passwordFile;
+
+        @Option(
+                names = "--api-key-file",
+                paramLabel = "FILE",
+                description = "Read the UDP API key from the first line of FILE; - reads standard input. Without it, "
+                        + "--password-file stores no key.")
+        private String apiKeyFile;
+
         @Override
         public Integer call() throws Exception {
+            if ("-".equals(passwordFile) && "-".equals(apiKeyFile)) {
+                throw new CliException(
+                        "Only one of --password-file and --api-key-file can read standard input (-).",
+                        CliExitCode.USAGE);
+            }
+            if (passwordFile != null && (username == null || username.isBlank())) {
+                throw new CliException("--password-file needs --username.", CliExitCode.USAGE);
+            }
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
-                try (CliInput input = root.openPrompt("Login")) {
+                UserPass credentials = passwordFile == null ? promptForCredentials(root) : credentialsFromFiles(root);
+                // Verifying the credentials with AniDB belongs here, before anything is saved, so that a rejected
+                // login leaves the saved one as it was.
+                saveCredentials(application, credentials);
+                output.printSuccess("Credentials saved for " + credentials.username + ".");
+                return 0;
+            } catch (CliPrompt.Cancelled cancelled) {
+                throw CliException.cancelled("Login cancelled.", cancelled.exitCode());
+            }
+        }
+
+        private UserPass promptForCredentials(Cli root) throws Exception {
+            try (CliInput input = root.openPrompt("Login")) {
+                String name = username;
+                if (name == null || name.isBlank()) {
                     String current = AppContext.userPass.username;
                     String prompt = current == null || current.isBlank()
                             ? "AniDB username: "
                             : "AniDB username [" + current + "]: ";
-                    String username = input.readLine(prompt);
-                    if (username == null || username.isBlank()) {
-                        username = current;
+                    name = input.readLine(prompt);
+                    if (name == null || name.isBlank()) {
+                        name = current;
                     }
-                    String password = input.readSecret("AniDB password: ");
-                    String apiKey = input.readSecret("AniDB API key (optional): ");
-                    if (username == null || username.isBlank() || password == null || password.isBlank()) {
-                        throw new CliException("Username and password are required.", CliExitCode.USAGE);
-                    }
-                    UserPass credentials = new UserPass(username, password, apiKey);
-                    application.options().setBoolean(Options.BOOL_STORE_PASSWORD, true);
-                    application.options().setString(Options.STR_USERNAME, credentials.get(true));
-                    if (!application.options().saveToFileUnchecked()) {
-                        throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
-                    }
-                    output.printSuccess("Credentials saved for " + username + ".");
-                    return 0;
                 }
-            } catch (CliPrompt.Cancelled cancelled) {
-                throw CliException.cancelled("Login cancelled.", cancelled.exitCode());
+                String password = input.readSecret("AniDB password: ");
+                String apiKey = apiKeyFile == null
+                        ? input.readSecret("AniDB API key (optional): ")
+                        : firstLine(root.readInput(apiKeyFile));
+                return requireComplete(name, password, apiKey);
+            }
+        }
+
+        private UserPass credentialsFromFiles(Cli root) throws CliException {
+            String password = firstLine(root.readInput(passwordFile));
+            String apiKey = apiKeyFile == null ? null : firstLine(root.readInput(apiKeyFile));
+            return requireComplete(username, password, apiKey);
+        }
+
+        private static UserPass requireComplete(String name, String password, String apiKey) throws CliException {
+            if (name == null || name.isBlank() || password == null || password.isBlank()) {
+                throw new CliException("Username and password are required.", CliExitCode.USAGE);
+            }
+            return new UserPass(name, password, apiKey == null || apiKey.isBlank() ? null : apiKey);
+        }
+
+        /** A secret file holds one line; the line break that ends it is not part of the secret. */
+        private static String firstLine(String content) {
+            return content.lines().findFirst().orElse("");
+        }
+
+        private static void saveCredentials(CliApplication application, UserPass credentials) throws CliException {
+            application.options().setBoolean(Options.BOOL_STORE_PASSWORD, true);
+            application.options().setString(Options.STR_USERNAME, credentials.get(true));
+            if (!application.options().saveToFileUnchecked()) {
+                throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
             }
         }
     }
