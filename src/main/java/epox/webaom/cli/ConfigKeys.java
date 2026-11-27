@@ -165,6 +165,14 @@ final class ConfigKeys {
                     if (!emptyAllowed && value.isBlank()) {
                         throw new IllegalArgumentException(name + " can't be empty.");
                     }
+                    value.chars()
+                            .filter(character ->
+                                    Character.isISOControl(character) && character != '\t' && character != '\n')
+                            .findFirst()
+                            .ifPresent(character -> {
+                                throw new IllegalArgumentException(String.format(
+                                        "%s can't contain control characters (found U+%04X).", name, character));
+                            });
                     options.setString(option, value);
                 });
     }

@@ -91,7 +91,8 @@ public class Options {
     public static final int STRING_OPTIONS_COUNT = 21;
     private static final String OPTIONS_VERSION = "001";
     /** Secondary separator character (ASCII STX) for section boundaries. */
-    private static final String SECTION_SEPARATOR = "\2";
+    /** Ends each section and each string value in the configuration file, so no value can hold it. */
+    public static final String SECTION_SEPARATOR = "\2";
 
     /** Serializes saves within this JVM; the lock file serializes them between processes. */
     private static final Object SAVE_MONITOR = new Object();
@@ -484,7 +485,8 @@ public class Options {
     private String encodeStrings() {
         String encodedStrings = "";
         for (int index = 0; index < STRING_OPTIONS_COUNT; index++) {
-            String value = stringOptions[index];
+            // A separator inside a value would end it early and shift every later string, the login included.
+            String value = stringOptions[index] == null ? null : stringOptions[index].replace(SECTION_SEPARATOR, "");
             encodedStrings += ((value == null || value.isEmpty()) ? "null" : value) + SECTION_SEPARATOR;
         }
         return encodedStrings;

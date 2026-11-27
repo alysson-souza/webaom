@@ -107,6 +107,9 @@ class CliConfigTest {
             // The desktop app's slider stops at 10 and would put a longer delay back to 10 on its next save.
             {"anidb.delay", "11"},
             {"anidb.host", " "},
+            // The configuration file separates its sections with \u0002; a value holding one would shift the rest.
+            {"mylist.other", "note\u0002more"},
+            {"anidb.host", "api.anidb.net\u0007"},
             {"mylist.state", "shelf"},
             {"files.extensions", " , "},
             {"database.url", "jdbc:oracle:thin:@db.example:1521/webaom"}

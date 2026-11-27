@@ -112,6 +112,21 @@ class OptionsTest {
     }
 
     @Test
+    void roundTrip_valueContainingTheSectionSeparator_leavesLaterOptionsInPlace() {
+        Options original = new Options();
+        original.setString(Options.STR_STORAGE, "shelf\u00022");
+        original.setString(Options.STR_RENAME_RULES, "DO ADD '%ann'");
+        original.setString(Options.STR_THEME_DARK, "catppuccin_mocha");
+
+        Options decoded = new Options();
+        assertTrue(decoded.decodeAllOptions(original.encodeAllOptions()));
+
+        assertEquals("shelf2", decoded.getString(Options.STR_STORAGE));
+        assertEquals("DO ADD '%ann'", decoded.getString(Options.STR_RENAME_RULES));
+        assertEquals("catppuccin_mocha", decoded.getString(Options.STR_THEME_DARK));
+    }
+
+    @Test
     void decode_oldConfigWithOnlyOneThemeSlot_migratesCorrectly() {
         // Simulate old config: 20 string slots (no STR_THEME_DARK)
         Options old = new Options();

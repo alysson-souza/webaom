@@ -146,6 +146,18 @@ class RuleDocumentTest {
     }
 
     @Test
+    void rejectsTheConfigurationSectionSeparatorButNoOtherControlCharacter() {
+        IllegalArgumentException separator =
+                assertThrows(IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO ADD 'a\u0002b'\n"));
+
+        assertTrue(
+                separator.getMessage().contains("line 2, column 10: control character U+0002"), separator.getMessage());
+        assertEquals(
+                "DO ADD 'a\u0001b'",
+                RuleDocument.parse("[rename]\nDO ADD 'a\u0001b'\n").renameRules());
+    }
+
+    @Test
     void stillRejectsInvalidOperationsFollowedByComments() {
         IllegalArgumentException assume = assertThrows(
                 IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO ASSUME nope // comment\n"));

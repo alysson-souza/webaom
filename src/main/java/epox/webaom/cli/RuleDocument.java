@@ -16,6 +16,7 @@
 
 package epox.webaom.cli;
 
+import epox.webaom.Options;
 import epox.webaom.Rules;
 import java.util.ArrayList;
 import java.util.List;
@@ -80,6 +81,13 @@ public record RuleDocument(String renameRules, String moveRules) {
         String[] lines = text.split("\\R", -1);
         for (int index = 0; index < lines.length; index++) {
             String line = lines[index];
+            int separator = line.indexOf(Options.SECTION_SEPARATOR);
+            if (separator >= 0) {
+                // The engine would run it, but the configuration file can't store it: it separates the file's sections.
+                errors.add(new Problem(
+                        index + 1, separator + 1, "control character U+0002 can't be saved in the configuration"));
+                continue;
+            }
             String trimmed = line.trim();
             if (trimmed.equalsIgnoreCase("[rename]")) {
                 current = rename;
