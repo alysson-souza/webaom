@@ -59,6 +59,8 @@ final class ConfigKeys {
     private static final Set<String> CREDENTIALS =
             Set.of("anidb.username", "anidb.user", "anidb.password", "anidb.api-key", "anidb.apikey");
     private static final int MIN_DELAY_SECONDS = AniDBConnectionSettings.MIN_PACKET_DELAY_MILLIS / 1000;
+    // The desktop app's slider ends here and would lower a longer delay to it the next time it saves its settings.
+    private static final int MAX_DELAY_SECONDS = AniDBConnectionSettings.MAX_PACKET_DELAY_SECONDS;
 
     static final List<Key> KEYS = List.of(
             text("anidb.host", Options.STR_HOST_URL, "AniDB UDP API host.", false),
@@ -69,8 +71,9 @@ final class ConfigKeys {
                     "anidb.delay",
                     Options.INT_DATAGRAM_DELAY,
                     MIN_DELAY_SECONDS,
-                    Integer.MAX_VALUE,
-                    "Seconds between AniDB requests; AniDB's long-term limit is one every 4."),
+                    MAX_DELAY_SECONDS,
+                    "Seconds between AniDB requests, " + MIN_DELAY_SECONDS + " to " + MAX_DELAY_SECONDS
+                            + "; AniDB's long-term limit is one every " + MIN_DELAY_SECONDS + "."),
             bool("anidb.keep-alive", Options.BOOL_NAT_KEEP_ALIVE, "Keep the connection open through NAT routers."),
             bool("hash.crc32", Options.BOOL_HASH_CRC, "Also compute CRC32 when identifying."),
             bool("hash.md5", Options.BOOL_HASH_MD5, "Also compute MD5 when identifying."),

@@ -27,6 +27,9 @@ public class AniDBConnectionSettings {
      */
     public static final int MIN_PACKET_DELAY_MILLIS = 4000;
 
+    /** The longest gap between two requests the settings offer, in seconds: where the desktop app's slider ends. */
+    public static final int MAX_PACKET_DELAY_SECONDS = 10;
+
     /** AniDB API server hostname */
     public final String host;
 

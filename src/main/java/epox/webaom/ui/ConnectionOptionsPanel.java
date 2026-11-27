@@ -39,6 +39,8 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
     /** AniDB's long-term limit of one request every 4 seconds; see AniDBConnectionSettings. */
     private static final int MIN_INTER_PACKET_DELAY = AniDBConnectionSettings.MIN_PACKET_DELAY_MILLIS / 1000;
 
+    private static final int MAX_INTER_PACKET_DELAY = AniDBConnectionSettings.MAX_PACKET_DELAY_SECONDS;
+
     private static final int MIN_PACKET_TIMEOUT = 10;
     private final JSlider timeoutSlider;
     private final JSlider delaySlider;
@@ -56,7 +58,7 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
         timeoutSlider.setPaintLabels(true);
         timeoutSlider.addChangeListener(this);
 
-        delaySlider = new JSlider(MIN_INTER_PACKET_DELAY, 10, 4);
+        delaySlider = new JSlider(MIN_INTER_PACKET_DELAY, MAX_INTER_PACKET_DELAY, 4);
         delaySlider.setMajorTickSpacing(1);
         delaySlider.setPaintLabels(true);
         delaySlider.setSnapToTicks(true);
@@ -181,8 +183,8 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
         int delay = options.getInteger(Options.INT_DATAGRAM_DELAY);
         if (delay < MIN_INTER_PACKET_DELAY) {
             delay = MIN_INTER_PACKET_DELAY;
-        } else if (delay > 10) {
-            delay = 10;
+        } else if (delay > MAX_INTER_PACKET_DELAY) {
+            delay = MAX_INTER_PACKET_DELAY;
         }
         delaySlider.setValue(delay);
 

@@ -104,6 +104,8 @@ class CliConfigTest {
             {"anidb.keep-alive", "maybe"},
             {"anidb.port", "70000"},
             {"anidb.timeout", "soon"},
+            // The desktop app's slider stops at 10 and would put a longer delay back to 10 on its next save.
+            {"anidb.delay", "11"},
             {"anidb.host", " "},
             {"mylist.state", "shelf"},
             {"files.extensions", " , "},
