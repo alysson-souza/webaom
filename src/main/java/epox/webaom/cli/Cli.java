@@ -117,6 +117,8 @@ public final class Cli implements Callable<Integer> {
     private List<String> arguments = List.of();
     private CliPrompt.Factory promptFactory = CliPrompt.SYSTEM;
     private InputStream standardInput = System.in;
+    private CliApplication.ConnectionFactory connections;
+    private Path sessionLock;
 
     @Override
     public Integer call() {
@@ -190,9 +192,42 @@ public final class Cli implements Callable<Integer> {
         return execute(out, err, interactive, promptFactory, System.in, () -> false, CliCancellation.NO_SIGNALS, args);
     }
 
+    /**
+     * Runs as {@link #execute(PrintWriter, PrintWriter, boolean, CliPrompt.Factory, String...)} does, reaching AniDB
+     * through {@code connections} and holding the AniDB lock at {@code sessionLock}.
+     */
+    static int execute(
+            PrintWriter out,
+            PrintWriter err,
+            boolean interactive,
+            CliPrompt.Factory promptFactory,
+            InputStream standardInput,
+            CliApplication.ConnectionFactory connections,
+            Path sessionLock,
+            String... args) {
+        Cli root = newRoot(interactive, promptFactory, standardInput, () -> false, CliCancellation.NO_SIGNALS, args);
+        root.connections = connections;
+        root.sessionLock = sessionLock;
+        return run(root, out, err, args);
+    }
+
     private static int execute(
             PrintWriter out,
             PrintWriter err,
+            boolean interactive,
+            CliPrompt.Factory promptFactory,
+            InputStream standardInput,
+            BooleanSupplier stderrTerminal,
+            CliCancellation.SignalHandling signalHandling,
+            String... args) {
+        return run(
+                newRoot(interactive, promptFactory, standardInput, stderrTerminal, signalHandling, args),
+                out,
+                err,
+                args);
+    }
+
+    private static Cli newRoot(
             boolean interactive,
             CliPrompt.Factory promptFactory,
             InputStream standardInput,
@@ -206,6 +241,11 @@ public final class Cli implements Callable<Integer> {
         root.arguments = List.of(args);
         root.promptFactory = promptFactory;
         root.standardInput = standardInput;
+        return root;
+    }
+
+    private static int run(Cli root, PrintWriter out, PrintWriter err, String... args) {
+        boolean interactive = root.interactive;
         CommandLine commandLine = new CommandLine(root);
         // Usage lines and hints name the command the user actually ran (JAR, AppImage, native launcher).
         commandLine.setCommandName(LaunchedCommand.current());
@@ -312,7 +352,11 @@ public final class Cli implements Callable<Integer> {
     }
 
     private CliApplication open(boolean database) throws CliException {
-        return CliApplication.open(configPath, database);
+        CliApplication application = CliApplication.open(configPath, database, connections);
+        if (sessionLock != null) {
+            application.setSessionLockPath(sessionLock);
+        }
+        return application;
     }
 
     private CliInput openPrompt(String command) throws CliException {
@@ -1401,8 +1445,9 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "login",
-            description = "Store AniDB credentials in the configuration. Prompts for whatever the options don't give; "
-                    + "with --password-file it runs without a terminal.",
+            description = "Check AniDB credentials with AniDB, then save them in the configuration. Prompts for "
+                    + "whatever the options don't give; with --password-file it runs without a terminal. "
+                    + "WEBAOM_USERNAME, WEBAOM_PASSWORD and WEBAOM_API_KEY are ignored here.",
             mixinStandardHelpOptions = true)
     static final class LoginCommand extends SimpleCommand {
         @Option(names = "--username", paramLabel = "NAME", description = "AniDB username.")
@@ -1422,6 +1467,12 @@ public final class Cli implements Callable<Integer> {
                         + "--password-file stores no key.")
         private String apiKeyFile;
 
+        @Option(
+                names = "--no-verify",
+                description = "Save without checking the login with AniDB, for setting up a machine while AniDB "
+                        + "is down.")
+        private boolean noVerify;
+
         @Override
         public Integer call() throws Exception {
             if ("-".equals(passwordFile) && "-".equals(apiKeyFile)) {
@@ -1435,14 +1486,45 @@ public final class Cli implements Callable<Integer> {
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
+                explain(output, application.options());
                 UserPass credentials = passwordFile == null ? promptForCredentials(root) : credentialsFromFiles(root);
-                // Verifying the credentials with AniDB belongs here, before anything is saved, so that a rejected
-                // login leaves the saved one as it was.
+                if (!noVerify) {
+                    verify(application, credentials);
+                }
                 saveCredentials(application, credentials);
-                output.printSuccess("Credentials saved for " + credentials.username + ".");
+                output.printSuccess(
+                        noVerify
+                                ? "Credentials saved for " + credentials.username + ", not checked with AniDB."
+                                : "Authenticated as " + credentials.username + ". Credentials saved.");
                 return 0;
             } catch (CliPrompt.Cancelled cancelled) {
                 throw CliException.cancelled("Login cancelled.", cancelled.exitCode());
+            }
+        }
+
+        /** What saving a login does, said before anything is asked. */
+        private static void explain(CliOutput output, Options options) {
+            output.notice(
+                    "WebAOM saves your AniDB login in " + options.getFilePath() + ", shared with the desktop app.");
+            output.notice("This also turns on \"store password\" in the desktop app.");
+            output.notice("The password is obscured, not securely encrypted: anyone who can read that file as you "
+                    + "can recover it.");
+        }
+
+        /**
+         * Logs in with the credentials about to be saved. Whatever stops that, AniDB's answer or no answer, leaves
+         * the saved login as it was; only a rejection needs the user to type something else.
+         */
+        private static void verify(CliApplication application, UserPass credentials) throws CliException {
+            try {
+                application.verifyLogin(credentials);
+            } catch (CliException exception) {
+                String message = exception.getMessage() + " Your saved login was not changed.";
+                if (exception.exitCode() == CliExitCode.UNAVAILABLE || exception.exitCode() == CliExitCode.BANNED) {
+                    message = "Verification unavailable: " + message + " To save it without checking, run `"
+                            + LaunchedCommand.command("login --no-verify") + "`.";
+                }
+                throw new CliException(message, exception.exitCode(), exception);
             }
         }
 
@@ -1459,9 +1541,10 @@ public final class Cli implements Callable<Integer> {
                         name = current;
                     }
                 }
-                String password = input.readSecret("AniDB password: ");
+                String password = input.readSecret("AniDB password (hidden): ");
                 String apiKey = apiKeyFile == null
-                        ? input.readSecret("AniDB API key (optional): ")
+                        ? input.readSecret("AniDB UDP API key (optional, enables an encrypted session; set it on your "
+                                + "AniDB profile page; Enter to skip): ")
                         : firstLine(root.readInput(apiKeyFile));
                 return requireComplete(name, password, apiKey);
             }

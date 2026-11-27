@@ -949,11 +949,12 @@ class CliTest {
                     passwordFile.toString(),
                     "--api-key-file",
                     "-",
+                    "--no-verify",
                     "--config",
                     config.toString());
 
             assertEquals(0, invocation.exitCode());
-            assertTrue(invocation.out().contains("Credentials saved for alice."));
+            assertTrue(invocation.out().contains("Credentials saved for alice, not checked with AniDB."));
             assertFalse(invocation.out().contains("pass word"));
             Options loaded = new Options(config);
             assertTrue(loaded.loadFromFileQuietly());
@@ -1043,7 +1044,7 @@ class CliTest {
         Path config = notADirectory.resolve("config");
         FakeInput input = new FakeInput(-1, 0);
 
-        Invocation invocation = invokeInteractive(input, "login", "--config", config.toString());
+        Invocation invocation = invokeInteractive(input, "login", "--no-verify", "--config", config.toString());
 
         assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("Could not save the WebAOM configuration"));

@@ -21,6 +21,7 @@ import static epox.webaom.cli.CliText.firstNonBlank;
 import static epox.webaom.cli.CliText.usefulMessage;
 import static epox.webaom.cli.CliText.valueOr;
 
+import epox.util.UserPass;
 import epox.webaom.AppContext;
 import epox.webaom.Cache;
 import epox.webaom.Job;
@@ -88,6 +89,12 @@ public final class CliApplication implements AutoCloseable {
     }
 
     public static CliApplication open(Path configPath, boolean requireDatabase) throws CliException {
+        return open(configPath, requireDatabase, null);
+    }
+
+    /** Opens as {@link #open(Path, boolean)} does, reaching AniDB through {@code connections} unless it is null. */
+    static CliApplication open(Path configPath, boolean requireDatabase, ConnectionFactory connections)
+            throws CliException {
         Options options = configPath == null
                 ? Options.forCommandLine()
                 : new Options(configPath.toAbsolutePath().normalize());
@@ -124,7 +131,9 @@ public final class CliApplication implements AutoCloseable {
 
         Set<String> extensions =
                 FileDiscovery.normalizeExtensions(AppContext.fileHandler.allowedExtensions.getStrings());
-        CliApplication application = new CliApplication(options, AppContext.rules, extensions);
+        CliApplication application = connections == null
+                ? new CliApplication(options, AppContext.rules, extensions)
+                : new CliApplication(options, AppContext.rules, extensions, connections);
         application.registerShutdownHook();
         return application;
     }
@@ -2093,7 +2102,21 @@ public final class CliApplication implements AutoCloseable {
                             + "` or set WEBAOM_USERNAME and WEBAOM_PASSWORD.",
                     CliExitCode.NEEDS_USER);
         }
+        return connect(username, password, resolvedApiKey());
+    }
 
+    /**
+     * Logs in to AniDB with {@code candidate} alone, neither the saved login nor the WEBAOM_* variables, so that
+     * {@code login} saves only credentials AniDB accepted. The session ends when this application closes.
+     */
+    void verifyLogin(UserPass candidate) throws CliException {
+        if (connection != null) {
+            throw new IllegalStateException("Already logged in to AniDB");
+        }
+        connect(candidate.username, candidate.password, candidate.apiKey);
+    }
+
+    private AniDBFileClient connect(String username, String password, String apiKey) throws CliException {
         String host = valueOr(options.getString(Options.STR_HOST_URL), AniDBConnection.DEFAULT_HOST);
         int remotePort = positiveOr(options.getInteger(Options.INT_REMOTE_PORT), AniDBConnection.DEFAULT_REMOTE_PORT);
         int localPort = options.getInteger(Options.INT_LOCAL_PORT);
@@ -2120,7 +2143,6 @@ public final class CliApplication implements AutoCloseable {
         }
         candidate.setRequestPacing(new ObservedPacing(lock));
         candidate.setLoginPromptEnabled(false);
-        String apiKey = resolvedApiKey();
         candidate.set(username, password, apiKey);
         try {
             if (!candidate.connect()) {
