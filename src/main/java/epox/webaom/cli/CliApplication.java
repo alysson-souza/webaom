@@ -291,7 +291,7 @@ public final class CliApplication implements AutoCloseable {
         return "Could not open the WebAOM database.";
     }
 
-    private static boolean isSupportedDatabaseUrl(String connectionString) {
+    static boolean isSupportedDatabaseUrl(String connectionString) {
         String normalized = connectionString.toLowerCase(java.util.Locale.ROOT);
         return normalized.startsWith("jdbc:sqlite:")
                 || normalized.startsWith("jdbc:postgresql:")

@@ -1070,6 +1070,11 @@ public final class Cli implements Callable<Integer> {
         MylistState(int apiValue) {
             this.apiValue = apiValue;
         }
+
+        /** The state's number in AniDB's API and in the configuration. */
+        int apiValue() {
+            return apiValue;
+        }
     }
 
     @Command(
@@ -1361,9 +1366,15 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "config",
-            description = "Report the settings in effect and where they are stored.",
+            description = "Report the settings in effect and where they are stored, and change them by name.",
             mixinStandardHelpOptions = true,
-            subcommands = {ConfigShowCommand.class, ConfigPathCommand.class})
+            subcommands = {
+                ConfigShowCommand.class,
+                ConfigPathCommand.class,
+                ConfigGetCommand.class,
+                ConfigSetCommand.class,
+                ConfigKeysCommand.class
+            })
     static final class ConfigCommand implements Callable<Integer> {
         @Spec
         private CommandSpec spec;
@@ -1425,6 +1436,92 @@ public final class Cli implements Callable<Integer> {
                 output.finishRecords();
                 return 0;
             }
+        }
+    }
+
+    @Command(
+            name = "get",
+            description = "Print one setting's value; database.url is redacted. 'config keys' lists the settings.",
+            mixinStandardHelpOptions = true)
+    static final class ConfigGetCommand extends DataCommand {
+        @Parameters(paramLabel = "KEY", description = "Setting name, such as anidb.delay.")
+        private String key;
+
+        @Override
+        public Integer call() throws Exception {
+            ConfigKeys.Key setting = configKey(key);
+            Cli root = root();
+            try (CliApplication application = root.open(false)) {
+                CliOutput output = root.output(spec);
+                output.printConfigValue(setting.name(), setting.get(application.options()));
+                output.finishRecords();
+                return 0;
+            }
+        }
+    }
+
+    @Command(
+            name = "set",
+            description = "Change one setting, checking the value first. Only that setting is written; the "
+                    + "desktop app reads it the next time it starts.",
+            mixinStandardHelpOptions = true)
+    static final class ConfigSetCommand extends SimpleCommand {
+        @Parameters(index = "0", paramLabel = "KEY", description = "Setting name, such as anidb.delay.")
+        private String key;
+
+        @Parameters(index = "1", paramLabel = "VALUE", description = "New value, as 'config keys' describes it.")
+        private String value;
+
+        @Override
+        public Integer call() throws Exception {
+            ConfigKeys.Key setting = configKey(key);
+            Cli root = root();
+            CliOutput output = root.output(spec);
+            try (CliApplication application = root.open(false)) {
+                Options options = application.options();
+                try {
+                    setting.set(options, value);
+                } catch (IllegalArgumentException exception) {
+                    throw new CliException(exception.getMessage(), CliExitCode.USAGE, exception);
+                }
+                if (!options.saveToFileUnchecked()) {
+                    throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
+                }
+                Object stored = setting.get(options);
+                output.printSuccess(
+                        "Set " + setting.name() + " to " + ("".equals(stored) ? "\"\"" : String.valueOf(stored)) + ".");
+                return 0;
+            }
+        }
+    }
+
+    @Command(
+            name = "keys",
+            description = "List the settings 'config get' and 'config set' accept, with their types and current "
+                    + "values. JSON gives one object per setting.",
+            mixinStandardHelpOptions = true)
+    static final class ConfigKeysCommand extends DataCommand {
+        @Override
+        public Integer call() throws Exception {
+            Cli root = root();
+            try (CliApplication application = root.open(false)) {
+                CliOutput output = root.output(spec);
+                for (ConfigKeys.Key setting : ConfigKeys.KEYS) {
+                    output.printConfigKey(
+                            setting.name(), setting.type(), setting.get(application.options()), setting.description());
+                }
+                output.finishRecords();
+                return 0;
+            }
+        }
+    }
+
+    /** The setting called {@code name}; an unknown name is a usage error that says where to look. */
+    private static ConfigKeys.Key configKey(String name) throws CliException {
+        try {
+            return ConfigKeys.find(name);
+        } catch (IllegalArgumentException exception) {
+            throw new CliException(exception.getMessage(), CliExitCode.USAGE, exception);
         }
     }
 

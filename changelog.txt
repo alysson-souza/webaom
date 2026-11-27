@@ -40,6 +40,7 @@ Unreleased:
 *Command line: `login` now checks your username, password and API key with AniDB before saving them, and first says where they will be saved and how well they are protected. If AniDB rejects them, or can't be reached, your saved login stays as it was. Use `--no-verify` to save without checking, for example while AniDB is down. `WEBAOM_USERNAME` and `WEBAOM_PASSWORD` no longer affect what `login` saves.
 *Command line: new `logout` command removes your saved AniDB password and API key, and turns off "store password" in the desktop app. Your username is kept.
 *Command line: `config show` names the rules in use, such as `rename: default template | move: none` or `rename: custom (5 lines)`, so on a new computer you can see whether your own rules are set up before the first rename.
+*Command line: change settings without the desktop app. `config keys` lists the settings you can change, with their current values, `config get NAME` prints one, and `config set NAME VALUE` changes one, for example `config set anidb.delay 5` or `config set mylist.storage NAS`. Values are checked before they are saved: the delay between AniDB requests can't go below 4 seconds, and unknown settings are refused.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

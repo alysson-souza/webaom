@@ -238,6 +238,48 @@ public final class CliOutput {
                 });
     }
 
+    /** Writes one setting's value: the value alone in a table, for scripts; {@code {"key":..., "value":...}} in JSON. */
+    public void printConfigValue(String key, Object value) {
+        emitRecord(
+                () -> {
+                    out.println(style.text(String.valueOf(value)));
+                    out.flush();
+                },
+                json -> {
+                    json.string("key", key);
+                    typedValue(json, value);
+                });
+    }
+
+    /**
+     * Writes one settable key: name, type and value, then its description, in a table; {@code {"key":...,
+     * "type":..., "value":...}} in JSON.
+     */
+    public void printConfigKey(String key, String type, Object value, String description) {
+        emitRecord(
+                () -> {
+                    out.println(
+                            style.label(key) + "  " + style.detail(type) + "  " + style.text(String.valueOf(value)));
+                    out.println("    " + style.detail(description));
+                    out.flush();
+                },
+                json -> {
+                    json.string("key", key);
+                    json.string("type", type);
+                    typedValue(json, value);
+                });
+    }
+
+    private static void typedValue(JsonObject json, Object value) {
+        if (value instanceof Boolean bool) {
+            json.bool("value", bool);
+        } else if (value instanceof Integer number) {
+            json.number("value", number);
+        } else {
+            json.string("value", String.valueOf(value));
+        }
+    }
+
     /** Writes one check: {@code Label: value} in a table, {@code {"check":..., "ok":..., "message":...}} in JSON. */
     public void printCheck(String key, String label, String value, boolean healthy) {
         emitRecord(
