@@ -19,6 +19,7 @@ package epox.webaom.cli;
 import java.io.File;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -51,6 +52,15 @@ public final class LaunchedCommand {
     /** The launched command followed by {@code subcommand}, for example {@code command("db upgrade")}. */
     public static String command(String subcommand) {
         return current() + " " + subcommand;
+    }
+
+    /** The launched command followed by {@code arguments}, for a line that runs the same command again. */
+    public static String withArguments(List<String> arguments) {
+        StringBuilder command = new StringBuilder(current());
+        for (String argument : arguments) {
+            command.append(' ').append(argument.isEmpty() ? "\"\"" : quote(argument));
+        }
+        return command.toString();
     }
 
     static String resolve(Map<String, String> environment, String appPath, Path codeSource, Path workingDirectory) {

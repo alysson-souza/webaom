@@ -377,6 +377,10 @@ class CliApplicationMylistTest {
 
         assertEquals(5, stopped.exitCode());
         assertTrue(stopped.getMessage().contains("2 files were not tried."));
+        // During the apply phase the counts are the real step totals.
+        assertTrue(
+                stopped.getMessage().contains("Stopped after 2/4 files: 1 added to MyList, 1 failed."),
+                stopped.getMessage());
         verify(client, times(2)).addToMylist(any(Job.class), any(), any());
         List<CliFileResult> completed = stopped.completedResults();
         assertEquals(2, completed.size());

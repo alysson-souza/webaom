@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.function.BooleanSupplier;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -108,7 +109,9 @@ public final class Cli implements Callable<Integer> {
     private boolean noColor;
 
     private boolean interactive;
-    private boolean stderrTerminal;
+    private BooleanSupplier stderrTerminal = () -> false;
+    private CliCancellation.SignalHandling signalHandling = CliCancellation.NO_SIGNALS;
+    private List<String> arguments = List.of();
     private CliPrompt.Factory promptFactory = CliPrompt::open;
     private InputStream standardInput = System.in;
 
@@ -129,7 +132,8 @@ public final class Cli implements Callable<Integer> {
                 terminalInteractive(),
                 CliPrompt::open,
                 System.in,
-                CliTerminal.stderrIsTerminal(),
+                CliTerminal::stderrIsTerminal,
+                CliCancellation.INTERRUPT_SIGNAL,
                 args);
     }
 
@@ -142,12 +146,12 @@ public final class Cli implements Callable<Integer> {
     }
 
     static int execute(PrintWriter out, PrintWriter err, InputStream standardInput, String... args) {
-        return execute(out, err, false, CliPrompt::open, standardInput, false, args);
+        return execute(out, err, false, CliPrompt::open, standardInput, () -> false, CliCancellation.NO_SIGNALS, args);
     }
 
     static int execute(
             PrintWriter out, PrintWriter err, boolean interactive, CliPrompt.Factory promptFactory, String... args) {
-        return execute(out, err, interactive, promptFactory, System.in, false, args);
+        return execute(out, err, interactive, promptFactory, System.in, () -> false, CliCancellation.NO_SIGNALS, args);
     }
 
     private static int execute(
@@ -156,11 +160,14 @@ public final class Cli implements Callable<Integer> {
             boolean interactive,
             CliPrompt.Factory promptFactory,
             InputStream standardInput,
-            boolean stderrTerminal,
+            BooleanSupplier stderrTerminal,
+            CliCancellation.SignalHandling signalHandling,
             String... args) {
         Cli root = new Cli();
         root.interactive = interactive;
         root.stderrTerminal = stderrTerminal;
+        root.signalHandling = signalHandling;
+        root.arguments = List.of(args);
         root.promptFactory = promptFactory;
         root.standardInput = standardInput;
         CommandLine commandLine = new CommandLine(root);
@@ -259,9 +266,11 @@ public final class Cli implements Callable<Integer> {
     private CliOutput output(CommandSpec commandSpec) {
         Format format = commandSpec.userObject() instanceof FileCommand fileCommand ? fileCommand.format : Format.TABLE;
         PrintWriter err = commandSpec.commandLine().getErr();
-        CliProgress progress = quiet
+        // Only file commands report progress, so only they ask what stderr is attached to.
+        CliProgress progress = quiet || !(commandSpec.userObject() instanceof FileCommand)
                 ? CliProgress.disabled(err)
-                : new CliProgress(err, stderrTerminal, CliTerminal::stderrWidth, System::currentTimeMillis);
+                : new CliProgress(
+                        err, stderrTerminal.getAsBoolean(), CliTerminal::stderrWidth, System::currentTimeMillis);
         return new CliOutput(commandSpec.commandLine().getOut(), err, format, quiet, verbose, style(), progress);
     }
 
@@ -322,6 +331,49 @@ public final class Cli implements Callable<Integer> {
                 .filter(CliApplication::canApplyMove)
                 .mapToLong(result -> 1L + result.companionMoves.size())
                 .sum();
+    }
+
+    /** Lets Ctrl-C stop {@code application}'s batch, with a rerun line that repeats this command as launched. */
+    private CliCancellation cancellation(CliApplication application) {
+        CliCancellation cancellation =
+                new CliCancellation(Thread.currentThread(), LaunchedCommand.withArguments(arguments), signalHandling);
+        application.setCancellation(cancellation);
+        return cancellation;
+    }
+
+    /**
+     * Runs a file command as {@link #runFiles(CliOutput, CliOutput.ResultView, FileRun)} does, with Ctrl-C handled
+     * for its duration: the first one stops the batch and prints what it finished, a second one exits at once.
+     */
+    static List<CliFileResult> runFiles(
+            CliOutput output, CliOutput.ResultView view, CliCancellation cancellation, FileRun run)
+            throws CliException {
+        cancellation.onFirstSignal(() -> output.notice("Stopping…"));
+        cancellation.onSecondSignal(() -> exitNow(output));
+        try (CliCancellation.Handle ignored = cancellation.handleSignals()) {
+            return runFiles(output, view, run);
+        }
+    }
+
+    /**
+     * Exits on a second Ctrl-C. Shutdown still tries to log out of AniDB, but only briefly; the session expires on
+     * AniDB's side if the logout doesn't get through.
+     */
+    private static void exitNow(CliOutput output) {
+        output.progress().close();
+        Thread halt = new Thread(
+                () -> {
+                    try {
+                        Thread.sleep(1_500);
+                    } catch (InterruptedException ignored) {
+                        // Halting now is what was asked for anyway.
+                    }
+                    Runtime.getRuntime().halt(CliExitCode.CANCELLED);
+                },
+                "webaom-cli-exit");
+        halt.setDaemon(true);
+        halt.start();
+        System.exit(CliExitCode.CANCELLED);
     }
 
     /** A file command's work, which may stop early with the results it completed. */
@@ -402,6 +454,7 @@ public final class Cli implements Callable<Integer> {
                 List<CliFileResult> results = runFiles(
                         output,
                         CliOutput.ResultView.IDENTIFY,
+                        root.cancellation(application),
                         () -> application.identify(
                                 paths, output, refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
                 return resultCode(results);
@@ -452,6 +505,7 @@ public final class Cli implements Callable<Integer> {
                 List<CliFileResult> results = runFiles(
                         output,
                         CliOutput.ResultView.RENAME_PREVIEW,
+                        root.cancellation(application),
                         () -> application.rename(
                                 paths,
                                 move,
@@ -502,7 +556,10 @@ public final class Cli implements Callable<Integer> {
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
                 List<CliFileResult> results = runFiles(
-                        output, CliOutput.ResultView.STANDARD, () -> application.hash(paths, algorithms, output));
+                        output,
+                        CliOutput.ResultView.STANDARD,
+                        root.cancellation(application),
+                        () -> application.hash(paths, algorithms, output));
                 return resultCode(results);
             }
         }
@@ -539,6 +596,7 @@ public final class Cli implements Callable<Integer> {
                 List<CliFileResult> results = runFiles(
                         output,
                         CliOutput.ResultView.STANDARD,
+                        root.cancellation(application),
                         () -> application.mylist(paths, action(), overrides(), output));
                 return resultCode(results);
             }

@@ -39,6 +39,8 @@ public final class CliFileResult {
         MYLIST_PRESENT,
         MYLIST_ABSENT,
         NOT_CACHED,
+        /** A request was sent to AniDB and the run stopped before its reply; it may or may not have applied. */
+        OUTCOME_UNKNOWN,
         FAILED
     }
 
@@ -57,7 +59,10 @@ public final class CliFileResult {
     }
 
     public boolean failed() {
-        return status == Status.FAILED || status == Status.UNKNOWN || persistenceFailed;
+        return status == Status.FAILED
+                || status == Status.UNKNOWN
+                || status == Status.OUTCOME_UNKNOWN
+                || persistenceFailed;
     }
 
     /** A subtitle or other companion file that follows the primary file's rename. */

@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -80,6 +81,14 @@ class LaunchedCommandTest {
     void theWindowsConsoleLauncherIsNamedWithoutItsExtension() {
         assertEquals(
                 "webaom-cli", LaunchedCommand.resolve(Map.of(), "/Program Files/WebAOM/webaom-cli.exe", null, HOME));
+    }
+
+    @Test
+    void aRerunRepeatsTheArgumentsQuotingThoseWithSpaces() {
+        assertEquals(
+                "webaom --config \"/srv/web aom/config\" mylist add ./incoming --format jsonl",
+                LaunchedCommand.withArguments(List.of(
+                        "--config", "/srv/web aom/config", "mylist", "add", "./incoming", "--format", "jsonl")));
     }
 
     @Test

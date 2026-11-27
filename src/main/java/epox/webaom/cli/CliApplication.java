@@ -56,6 +56,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 
 /** Headless, one-shot application service used by the CLI commands. */
@@ -72,6 +73,8 @@ public final class CliApplication implements AutoCloseable {
     private Thread shutdownHook;
     private CliPrompt.Cancelled promptCancellation;
     private CliProgress progress = CliProgress.disabled();
+    private CliCancellation cancellation = CliCancellation.none();
+    private final AtomicLong requestsSent = new AtomicLong();
 
     private CliApplication(Options options, Rules rules, Set<String> extensions) {
         this(options, rules, extensions, settings -> new AniDBFileClient(null, settings));
@@ -336,11 +339,18 @@ public final class CliApplication implements AutoCloseable {
         for (int index = 0; index < files.size(); index++) {
             Path file = files.get(index);
             CliFileResult result = new CliFileResult(file);
+            if (cancellation.cancelled()) {
+                throw cancelled(plural(results.size(), "file") + " hashed.", results, files.size() - index);
+            }
             try {
                 progress.file(index + 1, file);
                 result.hashes = hasher.hash(file, algorithms, progress::hashing);
                 result.status = CliFileResult.Status.HASHED;
             } catch (IOException exception) {
+                if (cancellation.cancelled()) {
+                    // Hashing was cut short; this file has no result.
+                    throw cancelled(plural(results.size(), "file") + " hashed.", results, files.size() - index);
+                }
                 result.status = CliFileResult.Status.FAILED;
                 result.message = exception.getMessage();
             }
@@ -374,17 +384,24 @@ public final class CliApplication implements AutoCloseable {
      * time of the file it replaced.
      */
     public List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh) throws CliException {
-        return identify(inputs, output, refresh, "identify these files", false, true);
+        return identify(inputs, output, refresh, "identify these files", false, true, null);
     }
 
     /**
      * Identifies files after checking, before anything is hashed, that a login is available when the run
      * needs AniDB. {@code purpose} completes "AniDB login required to ..." in the message when it is not.
      * With {@code emitRows} each file's result is written as soon as it is identified; otherwise the caller
-     * writes it once the later steps are done.
+     * writes it once the later steps are done. {@code notStarted} says what a stop during identification leaves
+     * undone, such as "No moves started.", or is null when nothing follows identification.
      */
     private List<CliFileResult> identify(
-            List<Path> inputs, CliOutput output, Refresh refresh, String purpose, boolean followLinks, boolean emitRows)
+            List<Path> inputs,
+            CliOutput output,
+            Refresh refresh,
+            String purpose,
+            boolean followLinks,
+            boolean emitRows,
+            String notStarted)
             throws CliException {
         progress = output.progress();
         List<Path> files = discover(inputs, output, followLinks);
@@ -403,6 +420,9 @@ public final class CliApplication implements AutoCloseable {
         progress.phase(emitRows ? "Identifying" : "Planning", files.size(), false);
         List<CliFileResult> results = new ArrayList<>();
         for (int index = 0; index < files.size(); index++) {
+            if (cancellation.cancelled()) {
+                throw cancelledWhilePlanning(results, files.size() - index, notStarted);
+            }
             CliFileResult result = new CliFileResult(files.get(index));
             results.add(result);
             try {
@@ -411,14 +431,28 @@ public final class CliApplication implements AutoCloseable {
             } catch (CliException exception) {
                 // Nothing was sent for this file (no session), so it counts as not tried.
                 results.removeLast();
+                if (cancellation.cancelled()) {
+                    throw cancelledWhilePlanning(results, files.size() - index, notStarted);
+                }
                 throw CliException.stopped(exception, results, files.size() - index);
             } catch (AniDBException exception) {
+                if (cancellation.cancelled()) {
+                    // Ctrl-C cut the wait or the reply short: this file was not identified.
+                    results.removeLast();
+                    throw cancelledWhilePlanning(results, files.size() - index, notStarted);
+                }
                 // Connection-level failures (ban, dead session, timeouts) are fatal for the whole
                 // batch; keeping on querying AniDB per file would violate its flood policy.
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);
-                throw CliException.stopped(anidbFailure(exception), results, files.size() - index - 1);
+                String where = "Stopped after " + index + "/" + files.size() + " identifications.";
+                String left = (notStarted == null ? "" : notStarted + " ") + "Completed identifications are cached.";
+                throw stopped(exception, where, left, results, files.size() - index - 1);
             } catch (Exception exception) {
+                if (cancellation.cancelled()) {
+                    results.removeLast();
+                    throw cancelledWhilePlanning(results, files.size() - index, notStarted);
+                }
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);
             }
@@ -595,7 +629,14 @@ public final class CliApplication implements AutoCloseable {
         if (followLinks) {
             output.notice("Rename is following symlinks: linked files are renamed where they are stored.");
         }
-        List<CliFileResult> results = identify(inputs, output, refresh, "identify these files", followLinks, false);
+        List<CliFileResult> results = identify(
+                inputs,
+                output,
+                refresh,
+                "identify these files",
+                followLinks,
+                false,
+                apply ? "No moves started." : null);
         Rules effectiveRules = new Rules();
         if (options.getString(Options.STR_RENAME_RULES) != null || options.getString(Options.STR_MOVE_RULES) != null) {
             effectiveRules.loadFromOptions(options);
@@ -931,98 +972,188 @@ public final class CliApplication implements AutoCloseable {
             List<CliFileResult> results, Predicate<CliFileResult> applicable, ApplyStep mylistStep, CliOutput output)
             throws CliException {
         progress = output.progress();
-        long total = results.stream().filter(applicable).count();
+        int total = (int) results.stream().filter(applicable).count();
         if (total > 0) {
-            output.notice("Plan validated. Applying " + total + " file" + (total == 1 ? "." : "s."));
+            output.notice("Plan validated. Applying " + plural(total, "file") + ".");
         }
-        progress.phase("Applying", (int) total, true);
-        int remaining = (int) total;
+        progress.phase("Applying", total, true);
+        Batch batch = new Batch(results, applicable, total);
         for (int index = 0; index < results.size(); index++) {
             CliFileResult result = results.get(index);
             if (!applicable.test(result)) {
                 output.emit(result);
                 continue;
             }
-            remaining--;
-            progress.file((int) total - remaining, result.source);
+            if (cancellation.cancelled()) {
+                throw batch.cancelled(index);
+            }
+            progress.file(batch.applied.size() + 1, result.source);
             boolean moves = canApplyMove(result);
             String stale = planNoLongerHolds(result, moves);
             if (stale != null) {
                 // Nothing has been sent to AniDB or moved for this file yet.
                 result.status = CliFileResult.Status.SKIPPED;
                 result.message = stale;
-                output.emit(result);
-                progress.completed();
+                batch.finish(result, output);
                 continue;
             }
             if (mylistStep != null) {
                 progress.waitingForAniDB(nextPermittedRequest());
-                if (!applyMylistStep(mylistStep, result, results, index, remaining, applicable)) {
-                    output.emit(result);
-                    progress.completed();
+                applyMylistStep(mylistStep, result, index, batch);
+                if (result.failed()) {
+                    batch.finish(result, output);
                     continue;
                 }
             }
             if (moves) {
                 progress.activity(result.source.getParent().equals(result.target.getParent()) ? "renaming" : "moving");
-                applyMove(result, output);
+                if (!applyMove(result)) {
+                    // Ctrl-C came before the move could start. A MyList change already made still counts.
+                    if (mylistStep == null) {
+                        throw batch.cancelled(index);
+                    }
+                    result.message = "Stopped before the move.";
+                    batch.applied.add(result);
+                    throw batch.cancelled(index + 1);
+                }
             }
-            output.emit(result);
-            progress.completed();
+            batch.finish(result, output);
         }
         return results;
     }
 
     /**
-     * Runs the MyList step for one file; returns false when it failed and the file must stay where it is. A
-     * connection-level failure stops the run with the results it completed.
+     * Runs the MyList step for one file. A connection-level failure, or Ctrl-C, stops the run with the results it
+     * completed; any other failure fails just this file.
      */
-    private boolean applyMylistStep(
-            ApplyStep step,
-            CliFileResult result,
-            List<CliFileResult> results,
-            int index,
-            int remaining,
-            Predicate<CliFileResult> applicable)
-            throws CliException {
+    private void applyMylistStep(ApplyStep step, CliFileResult result, int index, Batch batch) throws CliException {
+        long sentBefore = requestsSent.get();
         try {
             step.apply(result);
-            return !result.failed();
-        } catch (AniDBException exception) {
-            // Same flood rule as identification: after a ban or a lost connection, every further write would
-            // only extend the ban or sit through its own retries.
-            result.status = CliFileResult.Status.FAILED;
-            result.message = usefulMessage(exception);
-            if (exception.is(AniDBException.ANIDB_UNREACHABLE)) {
-                result.message += " AniDB did not reply, so this MyList change may or may not have been applied.";
-            }
-            throw CliException.stopped(anidbFailure(exception), completedBy(results, index, applicable), remaining);
         } catch (Exception exception) {
+            if (cancellation.cancelled()) {
+                if (requestsSent.get() == sentBefore) {
+                    // Nothing reached AniDB for this file: it was not started.
+                    throw batch.cancelled(index);
+                }
+                result.status = CliFileResult.Status.OUTCOME_UNKNOWN;
+                result.message = "WebAOM stopped before AniDB replied, so this MyList change may or may not have "
+                        + "been applied. The next run looks the file up before writing again.";
+                batch.applied.add(result);
+                throw batch.cancelled(index + 1);
+            }
             result.status = CliFileResult.Status.FAILED;
             result.message = usefulMessage(exception);
-            return false;
-        }
-    }
-
-    /**
-     * The results to report when the apply phase stops at {@code index}: every file up to it, and the later
-     * files the plan never meant to apply, whose rows are final already.
-     */
-    private static List<CliFileResult> completedBy(
-            List<CliFileResult> results, int index, Predicate<CliFileResult> applicable) {
-        List<CliFileResult> completed = new ArrayList<>(results.subList(0, index + 1));
-        for (CliFileResult later : results.subList(index + 1, results.size())) {
-            if (!applicable.test(later)) {
-                completed.add(later);
+            if (exception instanceof AniDBException anidb) {
+                // Same flood rule as identification: after a ban or a lost connection, every further write would
+                // only extend the ban or sit through its own retries.
+                if (anidb.is(AniDBException.ANIDB_UNREACHABLE)) {
+                    result.message += " AniDB did not reply, so this MyList change may or may not have been applied.";
+                }
+                batch.applied.add(result);
+                throw batch.stopped(anidb, index + 1);
             }
         }
-        return completed;
     }
 
-    private void applyMove(CliFileResult result, CliOutput output) {
+    /** The apply phase's progress, for the report of a run that stops part way. */
+    private final class Batch {
+        private final List<CliFileResult> results;
+        private final Predicate<CliFileResult> applicable;
+        private final int total;
+        private final List<CliFileResult> applied = new ArrayList<>();
+
+        Batch(List<CliFileResult> results, Predicate<CliFileResult> applicable, int total) {
+            this.results = results;
+            this.applicable = applicable;
+            this.total = total;
+        }
+
+        void finish(CliFileResult result, CliOutput output) {
+            applied.add(result);
+            output.emit(result);
+            progress.completed();
+        }
+
+        /** Ctrl-C stopped the run before the file at {@code end}. */
+        CliException cancelled(int end) {
+            return CliApplication.this.cancelled(where(), completedBefore(end), total - applied.size());
+        }
+
+        /** A connection-level failure stopped the run before the file at {@code end}. */
+        CliException stopped(AniDBException exception, int end) {
+            return CliApplication.stopped(exception, where(), null, completedBefore(end), total - applied.size());
+        }
+
+        /** Where the run stopped, with the real totals of what it did. */
+        private String where() {
+            Map<String, Integer> counts = new LinkedHashMap<>();
+            for (CliFileResult.Status status : List.of(
+                    CliFileResult.Status.MYLIST_ADDED,
+                    CliFileResult.Status.MYLIST_PRESENT,
+                    CliFileResult.Status.MYLIST_REMOVED,
+                    CliFileResult.Status.MYLIST_ABSENT,
+                    CliFileResult.Status.MOVED,
+                    CliFileResult.Status.SKIPPED,
+                    CliFileResult.Status.FAILED,
+                    CliFileResult.Status.OUTCOME_UNKNOWN)) {
+                counts.put(outcomeLabel(status), 0);
+            }
+            for (CliFileResult result : applied) {
+                counts.merge(outcomeLabel(result.status), 1, Integer::sum);
+            }
+            List<String> parts = new ArrayList<>();
+            counts.forEach((label, count) -> {
+                if (count > 0) {
+                    parts.add(count + " " + label);
+                }
+            });
+            String where = "Stopped after " + applied.size() + "/" + total + " files"
+                    + (parts.isEmpty() ? "; nothing was changed." : ": " + String.join(", ", parts) + ".");
+            if (counts.get(outcomeLabel(CliFileResult.Status.OUTCOME_UNKNOWN)) > 0) {
+                where += System.lineSeparator() + "AniDB may or may not have applied a MyList change it was sent; "
+                        + "the next run looks the file up before writing again.";
+            }
+            return where;
+        }
+
+        /**
+         * The results to report when the run stops before the file at {@code end}: every file before it, and the
+         * later files the plan never meant to apply, whose rows are final already.
+         */
+        private List<CliFileResult> completedBefore(int end) {
+            List<CliFileResult> completed = new ArrayList<>(results.subList(0, end));
+            for (CliFileResult later : results.subList(end, results.size())) {
+                if (!applicable.test(later)) {
+                    completed.add(later);
+                }
+            }
+            return completed;
+        }
+    }
+
+    /** How the report of a stopped run counts a file in this state. */
+    private static String outcomeLabel(CliFileResult.Status status) {
+        return switch (status) {
+            case MYLIST_ADDED -> "added to MyList";
+            case MYLIST_PRESENT -> "already listed";
+            case MYLIST_REMOVED -> "removed from MyList";
+            case MYLIST_ABSENT -> "not in MyList";
+            case RENAMED, MOVED -> "renamed or moved";
+            case SKIPPED -> "skipped";
+            case OUTCOME_UNKNOWN -> "with an unknown outcome";
+            default -> "failed";
+        };
+    }
+
+    /** Moves a file and its companions; returns false when Ctrl-C came before the move could start. */
+    private boolean applyMove(CliFileResult result) {
         try {
             boolean moved = !result.source.getParent().equals(result.target.getParent());
-            moveWithCompanions(result);
+            // A move in progress finishes even after Ctrl-C, so that no file is left half copied.
+            if (!cancellation.runUninterruptibly(() -> moveWithCompanions(result))) {
+                return false;
+            }
             result.applied = true;
             result.status = moved ? CliFileResult.Status.MOVED : CliFileResult.Status.RENAMED;
             result.message = null;
@@ -1037,6 +1168,57 @@ public final class CliApplication implements AutoCloseable {
             result.status = CliFileResult.Status.FAILED;
             result.message = usefulMessage(exception);
         }
+        return true;
+    }
+
+    /** A run stopped by Ctrl-C during identification. */
+    private CliException cancelledWhilePlanning(List<CliFileResult> completed, int notTried, String notStarted) {
+        String finished = plural(completed.size(), "identification") + " cached.";
+        return cancelled(notStarted == null ? finished : finished + " " + notStarted, completed, notTried);
+    }
+
+    /**
+     * A run stopped by Ctrl-C: what it finished, how many files it never tried, and the command that runs it
+     * again. "Rerun" rather than "resume": a new scan can pick up files that arrived since.
+     */
+    private CliException cancelled(String finished, List<CliFileResult> completed, int notTried) {
+        cancellation.acknowledge();
+        String message = lines(finished, notTried(notTried), "Rerun: " + cancellation.rerunCommand());
+        return CliException.stopped(CliException.cancelled(message, CliExitCode.CANCELLED), completed, 0);
+    }
+
+    /** A run stopped by a connection-level AniDB failure, saying where it stopped and what to do next. */
+    private static CliException stopped(
+            AniDBException exception, String where, String leftBehind, List<CliFileResult> completed, int notTried) {
+        String message = lines(
+                withPeriod(anidbHeadline(exception)) + " " + where,
+                leftBehind,
+                notTried(notTried),
+                anidbAdvice(exception));
+        CliException reason = new CliException(message, CliExitCode.forAniDB(exception), exception);
+        return CliException.stopped(reason, completed, 0);
+    }
+
+    private static String notTried(int count) {
+        return count <= 0 ? null : count + (count == 1 ? " file was" : " files were") + " not tried.";
+    }
+
+    private static String plural(int count, String noun) {
+        return count + " " + noun + (count == 1 ? "" : "s");
+    }
+
+    private static String withPeriod(String text) {
+        return text.endsWith(".") ? text : text + ".";
+    }
+
+    private static String lines(String... lines) {
+        List<String> present = new ArrayList<>();
+        for (String line : lines) {
+            if (line != null && !line.isBlank()) {
+                present.add(line);
+            }
+        }
+        return String.join(System.lineSeparator(), present);
     }
 
     /**
@@ -1237,7 +1419,8 @@ public final class CliApplication implements AutoCloseable {
         // whose file is unchanged on disk. REMOVE always hashes and resolves the entry from that hash: a
         // replacement can keep the old size and time, and removing the wrong entry can't be undone.
         Refresh refresh = action == MylistAction.REMOVE ? Refresh.FULL : Refresh.REMOTE;
-        List<CliFileResult> results = identify(inputs, output, refresh, "update MyList for these files", false, false);
+        List<CliFileResult> results = identify(
+                inputs, output, refresh, "update MyList for these files", false, false, "No MyList changes started.");
         if (results.isEmpty()) {
             return results;
         }
@@ -1509,6 +1692,17 @@ public final class CliApplication implements AutoCloseable {
         sessionLockPath = path;
     }
 
+    /** Counts a request sent to AniDB, so that Ctrl-C can tell a MyList change not started from one in flight. */
+    void noteRequestSent() {
+        requestsSent.incrementAndGet();
+        progress.queryingAniDB();
+    }
+
+    /** Lets Ctrl-C stop this application's batches. */
+    void setCancellation(CliCancellation cancellation) {
+        this.cancellation = cancellation;
+    }
+
     /** When the next AniDB request may go out, for the progress line's countdown. */
     private long nextPermittedRequest() {
         AniDBSessionLock lock = sessionLock;
@@ -1531,7 +1725,7 @@ public final class CliApplication implements AutoCloseable {
         @Override
         public void recordSend(long nextPermittedSendMillis) {
             pacing.recordSend(nextPermittedSendMillis);
-            progress.queryingAniDB();
+            noteRequestSent();
         }
     }
 
@@ -1553,24 +1747,50 @@ public final class CliApplication implements AutoCloseable {
     }
 
     private static String anidbMessage(AniDBException exception) {
+        String advice = anidbAdvice(exception);
+        if (exception.is(AniDBException.USER_BANNED)
+                || exception.is(AniDBException.CLIENT_BANNED)
+                || exception.is(AniDBException.CLIENT_OUTDATED)) {
+            return anidbHeadline(exception) + " " + advice.replace(System.lineSeparator(), " ");
+        }
+        return anidbHeadline(exception);
+    }
+
+    /** What AniDB reported, in one sentence. */
+    private static String anidbHeadline(AniDBException exception) {
         if (exception.is(AniDBException.USER_BANNED)) {
             String reason = valueOr(exception.getMessage(), "");
             if (reason.startsWith("Banned:")) {
                 reason = reason.substring("Banned:".length()).trim();
             }
             String detail = reason.isBlank() || reason.equalsIgnoreCase("Unknown") ? "" : " (" + reason + ")";
-            return "AniDB reported a temporary ban" + detail + ". AniDB gives no expiry; bans last from 15 "
-                    + "minutes to several hours. Pause scheduled runs and wait before running the same command "
-                    + "again.";
+            return "AniDB reported a temporary ban" + detail + ".";
         }
         if (exception.is(AniDBException.CLIENT_BANNED)) {
-            return "AniDB no longer accepts this version of WebAOM. Update WebAOM to the latest release; "
-                    + "waiting will not fix this.";
+            return "AniDB no longer accepts this version of WebAOM.";
         }
         if (exception.is(AniDBException.CLIENT_OUTDATED)) {
-            return "AniDB requires a newer version of WebAOM. Update WebAOM to the latest release.";
+            return "AniDB requires a newer version of WebAOM.";
         }
         return usefulMessage(exception);
+    }
+
+    /** What the user should do about an AniDB failure, or null when the headline says it all. */
+    private static String anidbAdvice(AniDBException exception) {
+        if (exception.is(AniDBException.USER_BANNED)) {
+            return "AniDB gives no expiry; bans last from 15 minutes to several hours." + System.lineSeparator()
+                    + "Pause scheduled runs and wait before running the same command again.";
+        }
+        if (exception.is(AniDBException.CLIENT_BANNED)) {
+            return "Update WebAOM to the latest release; waiting will not fix this.";
+        }
+        if (exception.is(AniDBException.CLIENT_OUTDATED)) {
+            return "Update WebAOM to the latest release.";
+        }
+        if (CliExitCode.forAniDB(exception) == CliExitCode.UNAVAILABLE) {
+            return "Running the same command again later is safe.";
+        }
+        return null;
     }
 
     private EnumSet<FileHasher.Algorithm> configuredAlgorithms() {

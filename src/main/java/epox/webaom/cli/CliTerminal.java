@@ -16,6 +16,8 @@
 
 package epox.webaom.cli;
 
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import org.jline.terminal.spi.SystemStream;
 import org.jline.terminal.spi.TerminalProvider;
 
@@ -76,14 +78,23 @@ final class CliTerminal {
         }
     }
 
-    /** Loaded once, on first use. */
+    /**
+     * Loaded once, on first use. JLine logs a warning to stderr when its native library can't be unpacked, as on
+     * a NAS whose temporary directory is mounted noexec; the exec provider covers that case, so the warning is
+     * only noise in front of the command's own output.
+     */
     private static final class Provider {
+        private static final Logger JLINE_LOG = Logger.getLogger("org.jline");
         static final TerminalProvider INSTANCE = load();
 
         private static TerminalProvider load() {
+            JLINE_LOG.setLevel(Level.OFF);
             for (String name : new String[] {"jni", "exec"}) {
                 try {
-                    return TerminalProvider.load(name);
+                    TerminalProvider provider = TerminalProvider.load(name);
+                    // Asking once here makes the provider load its native parts while JLine's log is quiet.
+                    provider.isSystemStream(SystemStream.Error);
+                    return provider;
                 } catch (Exception | LinkageError exception) {
                     // Try the next provider; none at all means no terminal to draw on.
                 }

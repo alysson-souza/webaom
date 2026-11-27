@@ -134,7 +134,9 @@ class CliApplicationIdentifyFailureCharacterizationTest {
                 .identify(List.of(source), silentOutput(), CliApplication.Refresh.REMOTE));
 
         assertEquals(3, failure.exitCode());
-        assertEquals("timed out", failure.getMessage());
+        assertTrue(
+                failure.getMessage().startsWith("timed out. Stopped after 0/1 identifications."), failure.getMessage());
+        assertTrue(failure.getMessage().endsWith("Running the same command again later is safe."));
     }
 
     @Test

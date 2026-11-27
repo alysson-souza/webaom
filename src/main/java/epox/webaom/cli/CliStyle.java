@@ -132,6 +132,7 @@ final class CliStyle {
                 || status == CliFileResult.Status.MOVE_PLANNED
                 || status == CliFileResult.Status.UNCHANGED
                 || status == CliFileResult.Status.SKIPPED
+                || status == CliFileResult.Status.OUTCOME_UNKNOWN
                 || status == CliFileResult.Status.MYLIST_ABSENT
                 || status == CliFileResult.Status.NOT_CACHED) {
             return warning(display);
