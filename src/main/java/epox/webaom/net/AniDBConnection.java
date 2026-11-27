@@ -67,6 +67,7 @@ public class AniDBConnection implements ActionListener {
     private DatagramSocket socket;
     private InetAddress serverAddress;
     private String encoding = "ascii";
+    private AniDBRequestPacing requestPacing;
 
     public AniDBConnection(Log log, AniDBConnectionSettings settings) {
         this.log = log;
@@ -106,6 +107,14 @@ public class AniDBConnection implements ActionListener {
     // PASSW
     public void set(String username, String password, String apiKey) {
         userPass = new UserPass(username, password, apiKey);
+    }
+
+    /**
+     * Shares this connection's request pacing with other senders, such as another process that held the AniDB
+     * session lock before: requests wait for the time it allows, and each send records when the next may go out.
+     */
+    public void setRequestPacing(AniDBRequestPacing pacing) {
+        requestPacing = pacing;
     }
 
     /** Controls whether authentication failures may open the Swing login dialog. */
@@ -415,6 +424,12 @@ public class AniDBConnection implements ActionListener {
                     debug("- Sleep: " + (settings.packetDelay - timeDelta));
                     Thread.sleep(settings.packetDelay - timeDelta);
                 }
+                AniDBRequestPacing pacing = requestPacing;
+                long handoffWait = pacing == null ? 0 : pacing.nextPermittedSendMillis() - System.currentTimeMillis();
+                if (handoffWait > 0) {
+                    debug("- Sleep for the shared request pacing: " + handoffWait);
+                    Thread.sleep(handoffWait);
+                }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 throw new AniDBException(AniDBException.CLIENT_SYSTEM, "Java: " + ex.getMessage());
@@ -456,6 +471,10 @@ public class AniDBConnection implements ActionListener {
 
         DatagramPacket outPacket = new DatagramPacket(outData, length, activeServerAddress, settings.remotePort);
         timestamp = System.currentTimeMillis();
+        AniDBRequestPacing pacing = requestPacing;
+        if (pacing != null) {
+            pacing.recordSend(timestamp + settings.packetDelay);
+        }
 
         activeSocket.send(outPacket);
 

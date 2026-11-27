@@ -293,6 +293,60 @@ class AniDBConnectionTest {
         }
     }
 
+    @Test
+    void waitsUntilTheSessionLockAllowsARequestAndRecordsWhenTheNextMayGo() throws Exception {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout((int) Duration.ofSeconds(5).toMillis());
+            AniDBConnection connection = new AniDBConnection(null, socketSettings(0, server.getLocalPort()));
+            long permitted = System.currentTimeMillis() + 700;
+            RecordingPacing pacing = new RecordingPacing(permitted);
+            connection.setRequestPacing(pacing);
+            assertTrue(connection.connect());
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            Future<Long> received = executor.submit(() -> replyOnce(server));
+            try {
+                assertEquals(220, connection.send("FILE", "size=1", true).code);
+
+                assertTrue(received.get(5, TimeUnit.SECONDS) >= permitted);
+                assertTrue(pacing.recorded >= permitted + 4_000);
+            } finally {
+                connection.disconnect();
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    private static long replyOnce(DatagramSocket server) throws IOException {
+        byte[] requestBuffer = new byte[4096];
+        DatagramPacket request = new DatagramPacket(requestBuffer, requestBuffer.length);
+        server.receive(request);
+        long receivedAt = System.currentTimeMillis();
+        String command = new String(request.getData(), 0, request.getLength(), StandardCharsets.US_ASCII);
+        int tagIndex = command.indexOf("tag=");
+        String tag = command.substring(tagIndex + 4, tagIndex + 10);
+        send(server, request, (tag + " 220 FILE\nok\n").getBytes(StandardCharsets.UTF_8));
+        return receivedAt;
+    }
+
+    private static final class RecordingPacing implements AniDBRequestPacing {
+        private final long permitted;
+        private volatile long recorded;
+
+        RecordingPacing(long permitted) {
+            this.permitted = permitted;
+        }
+
+        @Override
+        public long nextPermittedSendMillis() {
+            return permitted;
+        }
+
+        @Override
+        public void recordSend(long nextPermittedSendMillis) {
+            recorded = nextPermittedSendMillis;
+        }
+    }
+
     private TestConnection loggedInConnection() throws Exception {
         TestConnection connection = connection(settings(false));
         connection.set("user", "password", null);

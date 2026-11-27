@@ -35,6 +35,7 @@ import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBConnectionSettings;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.SessionLockHolder;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintWriter;
@@ -268,6 +269,59 @@ class CliApplicationNetworkTest {
     }
 
     @Test
+    void aConfiguredDelayUnderFourSecondsIsRaisedAndALongerOneKept() {
+        assertEquals(4_000, packetDelayFor(1));
+        assertEquals(6_000, packetDelayFor(6));
+    }
+
+    private int packetDelayFor(int configuredSeconds) {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        Options options = new Options(temporaryDirectory.resolve("delay-options"));
+        options.setInteger(Options.INT_DATAGRAM_DELAY, configuredSeconds);
+        AtomicReference<AniDBConnectionSettings> captured = new AtomicReference<>();
+        CliApplication application = new CliApplication(options, new Rules(), Set.of("mkv"), settings -> {
+            captured.set(settings);
+            return client;
+        });
+        application.setSessionLockPath(lockPath());
+        assertThrows(CliException.class, application::connection);
+        return captured.get().packetDelay;
+    }
+
+    @Test
+    void anotherProcessUsingAniDBStopsTheRunBeforeAnyPacketAndIsNamed() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        CliApplication application = application(client);
+        try (SessionLockHolder holder = SessionLockHolder.hold(lockPath(), "desktop app, pid 4121")) {
+            CliException exception = assertThrows(CliException.class, application::connection);
+
+            assertEquals(3, exception.exitCode());
+            assertEquals(
+                    "Another WebAOM process is using AniDB (desktop app, pid 4121). Close it or try again later.",
+                    exception.getMessage());
+            verify(client, never()).connect();
+        }
+    }
+
+    @Test
+    void theSessionLockIsHeldFromConnectingUntilClose() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        when(client.connect()).thenReturn(true);
+        when(client.encrypt()).thenReturn(25);
+        when(client.login()).thenReturn(true);
+        CliApplication application = application(client);
+
+        application.connection();
+        assertThrows(IOException.class, () -> SessionLockHolder.hold(lockPath(), "desktop app, pid 4121"));
+        application.close();
+
+        try (SessionLockHolder holder = SessionLockHolder.hold(lockPath(), "desktop app, pid 4121")) {
+            assertTrue(holder.pid() > 0);
+        }
+        verify(client).setRequestPacing(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
     void doctorAuthenticatesWhenDatabaseAndCredentialsAreAvailable() throws Exception {
         DatabaseManager previousDatabase = AppContext.databaseManager;
         DatabaseManager database = mock(DatabaseManager.class);
@@ -302,7 +356,13 @@ class CliApplicationNetworkTest {
 
     private CliApplication application(AniDBFileClient client) {
         Options options = new Options(temporaryDirectory.resolve("config"));
-        return new CliApplication(options, new Rules(), Set.of("mkv"), settings -> client);
+        CliApplication application = new CliApplication(options, new Rules(), Set.of("mkv"), settings -> client);
+        application.setSessionLockPath(lockPath());
+        return application;
+    }
+
+    private Path lockPath() {
+        return temporaryDirectory.resolve("cache/anidb.lock");
     }
 
     private static CliOutput silentOutput() {

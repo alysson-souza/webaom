@@ -23,11 +23,15 @@ import epox.webaom.db.DatabaseManager;
 import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.AniDBSessionLock;
+import java.io.IOException;
+import java.nio.file.Path;
 
 public class NetworkIOManager implements Runnable {
     private static final String THREAD_TERMINATED_MESSAGE = "NetIO thread terminated.";
 
     private final Sleeper sleeper;
+    private final Path sessionLockPath;
     private Job currentJob;
 
     public NetworkIOManager() {
@@ -35,14 +39,48 @@ public class NetworkIOManager implements Runnable {
     }
 
     NetworkIOManager(Sleeper sleeper) {
+        this(sleeper, AniDBSessionLock.defaultPath());
+    }
+
+    NetworkIOManager(Sleeper sleeper, Path sessionLockPath) {
         this.sleeper = sleeper;
+        this.sessionLockPath = sessionLockPath;
     }
 
     @Override
     public void run() {
         AppContext.gui.status1("Checking connection...");
+        // Held from before the first packet until after logout, so no other WebAOM process sends meanwhile.
+        try (AniDBSessionLock lock = acquireSessionLock()) {
+            if (lock != null) {
+                runSession(lock);
+            }
+        }
+        AppContext.gui.setNetworkIoOptionsEnabled(true);
+        AppContext.gui.setNetworkIoEnabled(false);
+        AppContext.gui.networkIoThread = null;
+    }
+
+    /** Takes the per-user AniDB lock, or reports why not and returns null. */
+    private AniDBSessionLock acquireSessionLock() {
+        String failure;
+        try {
+            return AniDBSessionLock.acquire(sessionLockPath, AniDBSessionLock.describeThisProcess("desktop app"));
+        } catch (AniDBSessionLock.HeldElsewhereException exception) {
+            failure = exception.getMessage();
+        } catch (IOException exception) {
+            failure = "Could not take the AniDB lock " + sessionLockPath + ": " + exception.getMessage();
+        }
+        AppContext.gui.println(HyperlinkBuilder.formatAsError(failure));
+        AppContext.gui.status1(failure);
+        AppContext.gui.showMessage(failure);
+        return null;
+    }
+
+    private void runSession(AniDBSessionLock lock) {
         boolean timedOut = false;
         AniDBFileClient ac = AppContext.gui.createConnection();
+        ac.setRequestPacing(lock);
         if (ac.connect()) {
             if (ping(ac)) {
                 AppContext.conn = ac;
@@ -109,9 +147,6 @@ public class NetworkIOManager implements Runnable {
             AppContext.gui.println(HyperlinkBuilder.formatAsError(errorMsg));
             AppContext.gui.showMessage(errorMsg);
         }
-        AppContext.gui.setNetworkIoOptionsEnabled(true);
-        AppContext.gui.setNetworkIoEnabled(false);
-        AppContext.gui.networkIoThread = null;
     }
 
     private boolean isExpectedShutdownException(AniDBException exception) {

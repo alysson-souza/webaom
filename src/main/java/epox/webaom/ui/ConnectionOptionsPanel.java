@@ -18,6 +18,7 @@ package epox.webaom.ui;
 
 import epox.webaom.Options;
 import epox.webaom.net.AniDBConnection;
+import epox.webaom.net.AniDBConnectionSettings;
 import java.awt.Component;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
@@ -35,7 +36,9 @@ import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 
 public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
-    private static final int MIN_INTER_PACKET_DELAY = 3;
+    /** AniDB's long-term limit of one request every 4 seconds; see AniDBConnectionSettings. */
+    private static final int MIN_INTER_PACKET_DELAY = AniDBConnectionSettings.MIN_PACKET_DELAY_MILLIS / 1000;
+
     private static final int MIN_PACKET_TIMEOUT = 10;
     private final JSlider timeoutSlider;
     private final JSlider delaySlider;

@@ -137,6 +137,13 @@ class AniDBConnectionResponseTest {
         assertEquals(4500, settings.packetDelay);
     }
 
+    @Test
+    void requestsAreAtLeastFourSecondsApartAndLongerDelaysAreKept() {
+        assertEquals(4000, new AniDBConnectionSettings("host", 9000, 0, 20, 1000, 3, false).packetDelay);
+        assertEquals(4000, new AniDBConnectionSettings("host", 9000, 0, 20, 0, 3, false).packetDelay);
+        assertEquals(6000, new AniDBConnectionSettings("host", 9000, 0, 20, 6000, 3, false).packetDelay);
+    }
+
     private static void assertExceptionCode(String rawResponse, int expectedCode) {
         AniDBException exception =
                 assertThrows(AniDBException.class, () -> new AniDBConnectionResponse(null, 0, rawResponse));

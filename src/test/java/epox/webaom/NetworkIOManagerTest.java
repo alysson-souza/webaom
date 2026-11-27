@@ -36,6 +36,7 @@ import epox.webaom.db.DatabaseManager;
 import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.SessionLockHolder;
 import epox.webaom.ui.MainPanel;
 import epox.webaom.ui.MylistOptionsPanel;
 import java.net.SocketTimeoutException;
@@ -151,6 +152,23 @@ class NetworkIOManagerTest {
         verify(gui).setNetworkIoOptionsEnabled(true);
         verify(gui).setNetworkIoEnabled(false);
         assertNull(gui.networkIoThread);
+    }
+
+    @Test
+    void runReportsAnotherProcessUsingAniDBWithoutConnecting() throws Exception {
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(gui.createConnection()).thenReturn(connection);
+        Path lock = tempDirectory.resolve("cache/anidb.lock");
+
+        try (SessionLockHolder holder = SessionLockHolder.hold(lock, "command line, pid 4122")) {
+            new NetworkIOManager(milliseconds -> {}, lock).run();
+        }
+
+        String message = "Another WebAOM process is using AniDB (command line, pid 4122). Close it or try again later.";
+        verify(gui).showMessage(message);
+        verify(connection, never()).connect();
+        verify(gui).setNetworkIoOptionsEnabled(true);
+        verify(gui).setNetworkIoEnabled(false);
     }
 
     @Test

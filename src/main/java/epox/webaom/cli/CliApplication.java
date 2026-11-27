@@ -34,6 +34,7 @@ import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBConnectionSettings;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.AniDBSessionLock;
 import epox.webaom.util.PlatformPaths;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -64,6 +65,8 @@ public final class CliApplication implements AutoCloseable {
     private final Set<String> extensions;
     private final ConnectionFactory connectionFactory;
     private AniDBFileClient connection;
+    private Path sessionLockPath = AniDBSessionLock.defaultPath();
+    private AniDBSessionLock sessionLock;
     private Thread shutdownHook;
     private CliPrompt.Cancelled promptCancellation;
 
@@ -1239,7 +1242,15 @@ public final class CliApplication implements AutoCloseable {
                 delaySeconds * 1000,
                 3,
                 options.getBoolean(Options.BOOL_NAT_KEEP_ALIVE));
-        AniDBFileClient candidate = connectionFactory.create(settings);
+        AniDBSessionLock lock = acquireSessionLock();
+        AniDBFileClient candidate;
+        try {
+            candidate = connectionFactory.create(settings);
+        } catch (RuntimeException exception) {
+            lock.close();
+            throw exception;
+        }
+        candidate.setRequestPacing(lock);
         candidate.setLoginPromptEnabled(false);
         String apiKey = resolvedApiKey();
         candidate.set(username, password, apiKey);
@@ -1255,17 +1266,43 @@ public final class CliApplication implements AutoCloseable {
                 throw new CliException("AniDB authentication failed.", CliExitCode.NEEDS_USER);
             }
             connection = candidate;
+            sessionLock = lock;
         } catch (IOException exception) {
             candidate.disconnect();
+            lock.close();
             throw new CliException(usefulMessage(exception), CliExitCode.UNAVAILABLE, exception);
         } catch (AniDBException exception) {
             candidate.disconnect();
+            lock.close();
             throw anidbFailure(exception);
-        } catch (CliException exception) {
+        } catch (CliException | RuntimeException exception) {
             candidate.disconnect();
+            lock.close();
             throw exception;
         }
         return connection;
+    }
+
+    /**
+     * Takes the per-user AniDB lock before the first packet, so that this process and any other WebAOM keep to
+     * one request rate between them. Another holder stops the run as "try again later".
+     */
+    private AniDBSessionLock acquireSessionLock() throws CliException {
+        try {
+            return AniDBSessionLock.acquire(sessionLockPath, AniDBSessionLock.describeThisProcess("command line"));
+        } catch (AniDBSessionLock.HeldElsewhereException exception) {
+            throw new CliException(exception.getMessage(), CliExitCode.UNAVAILABLE, exception);
+        } catch (IOException exception) {
+            throw new CliException(
+                    "Could not take the AniDB lock " + sessionLockPath + ", which keeps WebAOM processes to one "
+                            + "request rate: " + usefulMessage(exception),
+                    CliExitCode.NEEDS_USER,
+                    exception);
+        }
+    }
+
+    void setSessionLockPath(Path path) {
+        sessionLockPath = path;
     }
 
     private static int encrypt(AniDBFileClient candidate) throws IOException, AniDBException, CliException {
@@ -1382,6 +1419,10 @@ public final class CliApplication implements AutoCloseable {
                 connection.disconnect();
                 connection = null;
             }
+        }
+        if (sessionLock != null) {
+            sessionLock.close();
+            sessionLock = null;
         }
         if (AppContext.databaseManager != null) {
             AppContext.databaseManager.shutdown();

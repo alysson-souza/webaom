@@ -162,6 +162,44 @@ class PlatformPathsTest {
     }
 
     @Test
+    void theCacheDirectoryIsThePlatformsUserCacheWhateverTheBuild() throws Exception {
+        String originalOsName = System.getProperty("os.name");
+        String originalUserHome = System.getProperty("user.home");
+        String originalOverride = System.getProperty("webaom.cache.dir");
+        String originalDev = System.getProperty("webaom.dev");
+        try {
+            System.setProperty("user.home", temporaryDirectory.toString());
+            System.clearProperty("webaom.cache.dir");
+            System.setProperty("webaom.dev", "true");
+
+            assertEquals(
+                    temporaryDirectory.resolve("Library/Caches/webaom").toString(),
+                    callIsolated("Mac OS X", "getCacheDirectory"));
+            assertEquals(
+                    temporaryDirectory.resolve(".webaom/cache").toString(),
+                    callIsolated("Plan 9", "getCacheDirectory"));
+
+            System.setProperty(
+                    "webaom.cache.dir", temporaryDirectory.resolve("elsewhere").toString());
+            assertEquals(
+                    temporaryDirectory.resolve("elsewhere").toString(), callIsolated("Mac OS X", "getCacheDirectory"));
+        } finally {
+            System.setProperty("os.name", originalOsName);
+            System.setProperty("user.home", originalUserHome);
+            restoreProperty("webaom.cache.dir", originalOverride);
+            restoreDevProperty(originalDev);
+        }
+    }
+
+    private static void restoreProperty(String name, String value) {
+        if (value == null) {
+            System.clearProperty(name);
+        } else {
+            System.setProperty(name, value);
+        }
+    }
+
+    @Test
     void migrateIfNeededSkipsMissingSourcesAndExistingDestinations() throws Exception {
         Path missing = temporaryDirectory.resolve("missing");
         Path destination = temporaryDirectory.resolve("destination");

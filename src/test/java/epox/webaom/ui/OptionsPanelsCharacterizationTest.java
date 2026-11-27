@@ -125,7 +125,7 @@ class OptionsPanelsCharacterizationTest {
         panel.loadOptions(low);
 
         assertEquals(10, panel.getTimeout());
-        assertEquals(3000, panel.getDelayMillis());
+        assertEquals(4000, panel.getDelayMillis());
         assertTrue(panel.isNatKeepAliveEnabled());
         assertEquals("localhost", panel.hostTextField.getText());
         assertEquals("9001", panel.remotePortTextField.getText());

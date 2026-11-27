@@ -83,7 +83,7 @@ WebAOM stores its UTF-8 settings in the platform app-data directory:
 
 The main options are:
 
-- **Connection.** Set the AniDB host, ports, keep-alive interval, and delay between requests. The minimum delay is two seconds, and three seconds is recommended.
+- **Connection.** Set the AniDB host, ports, keep-alive interval, and delay between requests. The minimum delay is four seconds, AniDB's long-term limit; a longer delay is kept. Only one WebAOM, desktop app or command line, talks to AniDB at a time for each user on a computer.
 - **File Options.** Set the MyList state, source, storage, and watched status.
 - **Hash Functions.** Choose which hashes to calculate. ED2K is required.
 - **Wanted Extensions.** Choose which file types WebAOM processes. The default list includes AVI, OGM, MKV, and MP4.

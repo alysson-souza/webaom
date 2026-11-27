@@ -41,8 +41,13 @@ public class Pinger extends Thread {
     @Override
     public void run() {
         AniDBConnection connection = null;
+        AniDBSessionLock lock = null;
         try {
+            // A ping is a request too: while another WebAOM process holds AniDB, sending one would break its pace.
+            lock = AniDBSessionLock.acquire(
+                    AniDBSessionLock.defaultPath(), AniDBSessionLock.describeThisProcess("desktop app"));
             connection = mainPanel.createConnection();
+            connection.setRequestPacing(lock);
             if (connection.connect()) {
                 mainPanel.println("PING...");
                 String pingResultMessage = "PONG (in " + (connection.ping() / 1000f) + " seconds).";
@@ -51,6 +56,8 @@ public class Pinger extends Thread {
             } else {
                 mainPanel.showMessage(connection.getLastError() + ".");
             }
+        } catch (AniDBSessionLock.HeldElsewhereException e) {
+            mainPanel.showMessage(e.getMessage());
         } catch (java.net.SocketTimeoutException e) {
             String errorMessage = "AniDB is not reachable";
             mainPanel.println(HyperlinkBuilder.formatAsError(errorMessage + "."));
@@ -64,6 +71,9 @@ public class Pinger extends Thread {
         }
         if (connection != null) {
             connection.disconnect();
+        }
+        if (lock != null) {
+            lock.close();
         }
         mainPanel.handleFatalError(false);
     }
