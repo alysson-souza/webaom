@@ -487,14 +487,15 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "add",
-            description = "Add each file to MyList, looking it up on AniDB first so the entry is current.",
+            description = "Make sure each file is in MyList, looking it up on AniDB first. A new entry uses the "
+                    + "configured MyList settings plus any field options given. An existing entry is kept as it "
+                    + "is, unless field options are given; then only those fields change.",
             mixinStandardHelpOptions = true)
     static final class MylistAddCommand extends MylistFileCommand {
         @Option(
                 names = "--watched",
                 negatable = true,
-                description =
-                        "Mark the files watched, or --no-watched for unwatched, overriding the configured " + "state.")
+                description = "Mark the files watched, or --no-watched for unwatched.")
         private Boolean watched;
 
         @Option(
@@ -503,22 +504,13 @@ public final class Cli implements Callable<Integer> {
                 description = "Where the file is kept: ${COMPLETION-CANDIDATES}.")
         private MylistState state;
 
-        @Option(
-                names = "--source",
-                paramLabel = "TEXT",
-                description = "Where the file came from, overriding the configured source.")
+        @Option(names = "--source", paramLabel = "TEXT", description = "Where the file came from.")
         private String source;
 
-        @Option(
-                names = "--storage",
-                paramLabel = "TEXT",
-                description = "Medium the file is kept on, overriding the configured storage.")
+        @Option(names = "--storage", paramLabel = "TEXT", description = "Medium the file is kept on.")
         private String storage;
 
-        @Option(
-                names = "--other",
-                paramLabel = "TEXT",
-                description = "Free-text note on the entry, overriding the configured note.")
+        @Option(names = "--other", paramLabel = "TEXT", description = "Free-text note on the entry.")
         private String other;
 
         @Override

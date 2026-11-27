@@ -17,7 +17,6 @@
 package epox.webaom.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
@@ -25,7 +24,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import epox.webaom.AppContext;
@@ -97,23 +95,39 @@ class AniDBFileClientMylistTest {
     }
 
     @Test
-    void reportsCreationWhenTheEntryIsNew() throws Exception {
+    void createsANewEntryFromTheSuppliedValues() throws Exception {
         AniDBFileClient client = spy(new AniDBFileClient(null, settings()));
         doReturn(response("210 MYLIST ENTRY ADDED\n98765"))
                 .when(client)
                 .send(eq("MYLISTADD"), contains("edit=0"), eq(true));
 
-        AniDBFileClient.MylistAddOutcome outcome = client.addOrEditMylistEntry(jobWithFile(), watchedEntry());
+        AniDBFileClient.MylistAddOutcome outcome =
+                client.addToMylist(jobWithFile(), watchedEntry(), AniDBFileClient.MylistEdit.none());
 
         assertEquals(98765, outcome.listEntryId());
-        assertTrue(outcome.created());
-        assertFalse(outcome.edited());
+        assertEquals(AniDBFileClient.MylistAddOutcome.Result.CREATED, outcome.result());
+        verify(client).send(eq("MYLISTADD"), contains("viewed=1"), eq(true));
     }
 
     @Test
-    void editsTheExistingEntryWhenAniDBReportsItAlreadyExists() throws Exception {
-        // AniDB answers an edit=0 add for a known file with 310 and ignores the supplied values,
-        // so the requested state has to be re-sent as an edit or it is silently dropped.
+    void keepsAnExistingEntryUntouchedWhenNoFieldIsGiven() throws Exception {
+        AniDBFileClient client = spy(new AniDBFileClient(null, settings()));
+        doReturn(response("310 FILE ALREADY IN MYLIST\n55555|4242|20|10|30|1700000000|1|0|0|||"))
+                .when(client)
+                .send(eq("MYLISTADD"), contains("edit=0"), eq(true));
+
+        AniDBFileClient.MylistAddOutcome outcome =
+                client.addToMylist(jobWithFile(), unwatchedEntry(), AniDBFileClient.MylistEdit.none());
+
+        assertEquals(55555, outcome.listEntryId());
+        assertEquals(AniDBFileClient.MylistAddOutcome.Result.KEPT, outcome.result());
+        assertTrue(outcome.succeeded());
+        verify(client, never()).send(eq("MYLISTADD"), contains("edit=1"), eq(true));
+    }
+
+    @Test
+    void editsOnlyTheGivenFieldsOfAnExistingEntry() throws Exception {
+        // AniDB keeps every optional field an edit leaves out, so sending only storage changes storage alone.
         AniDBFileClient client = spy(new AniDBFileClient(null, settings()));
         doReturn(response("310 FILE ALREADY IN MYLIST\n55555|4242|20|10|30|1700000000|1|0|0|||"))
                 .when(client)
@@ -122,18 +136,38 @@ class AniDBFileClientMylistTest {
                 .when(client)
                 .send(eq("MYLISTADD"), contains("edit=1"), eq(true));
 
-        AniDBFileClient.MylistAddOutcome outcome = client.addOrEditMylistEntry(jobWithFile(), watchedEntry());
+        AniDBFileClient.MylistAddOutcome outcome = client.addToMylist(
+                jobWithFile(), unwatchedEntry(), new AniDBFileClient.MylistEdit(null, null, null, "NAS", null));
 
         assertEquals(55555, outcome.listEntryId());
-        assertFalse(outcome.created());
-        assertTrue(outcome.edited());
-        // Both the initial add and the follow-up edit must carry the requested watched flag.
-        verify(client, times(2)).send(eq("MYLISTADD"), contains("viewed=1"), eq(true));
-        verify(client).send(eq("MYLISTADD"), contains("edit=1"), eq(true));
+        assertEquals(AniDBFileClient.MylistAddOutcome.Result.EDITED, outcome.result());
+        verify(client).send("MYLISTADD", "lid=55555&storage=NAS&edit=1", true);
     }
 
     @Test
-    void reportsFailureWhenTheFollowUpEditIsRejected() throws Exception {
+    void editSendsEveryGivenField() throws Exception {
+        AniDBFileClient client = spy(new AniDBFileClient(null, settings()));
+        doReturn(response("310 FILE ALREADY IN MYLIST\n55555|4242|20|10|30|1700000000|1|0|0|||"))
+                .when(client)
+                .send(eq("MYLISTADD"), contains("edit=0"), eq(true));
+        doReturn(response("311 MYLIST ENTRY EDITED\n"))
+                .when(client)
+                .send(eq("MYLISTADD"), contains("edit=1"), eq(true));
+
+        client.addToMylist(
+                jobWithFile(),
+                unwatchedEntry(),
+                new AniDBFileClient.MylistEdit(2, true, "BluRay", "Shelf", "Lent & back"));
+
+        verify(client)
+                .send(
+                        "MYLISTADD",
+                        "lid=55555&state=2&viewed=1&source=BluRay&storage=Shelf&other=Lent &amp; back&edit=1",
+                        true);
+    }
+
+    @Test
+    void reportsFailureWhenTheEditIsRejected() throws Exception {
         AniDBFileClient client = spy(new AniDBFileClient(null, settings()));
         doReturn(response("310 FILE ALREADY IN MYLIST\n55555|4242|20|10|30|1700000000|1|0|0|||"))
                 .when(client)
@@ -142,12 +176,12 @@ class AniDBFileClientMylistTest {
                 .when(client)
                 .send(eq("MYLISTADD"), contains("edit=1"), eq(true));
 
-        AniDBFileClient.MylistAddOutcome outcome = client.addOrEditMylistEntry(jobWithFile(), watchedEntry());
+        AniDBFileClient.MylistAddOutcome outcome = client.addToMylist(
+                jobWithFile(), watchedEntry(), new AniDBFileClient.MylistEdit(null, true, null, null, null));
 
-        // The entry id is still known and worth keeping, but the requested state was not applied.
+        // The entry id is still known and worth keeping, but the requested change was not applied.
         assertEquals(55555, outcome.listEntryId());
-        assertFalse(outcome.created());
-        assertFalse(outcome.edited());
+        assertEquals(AniDBFileClient.MylistAddOutcome.Result.EDIT_REJECTED, outcome.result());
     }
 
     @Test

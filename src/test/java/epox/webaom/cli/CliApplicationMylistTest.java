@@ -45,6 +45,7 @@ import epox.webaom.data.Group;
 import epox.webaom.db.DatabaseManager;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.AniDBFileClient.MylistAddOutcome.Result;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -101,8 +102,7 @@ class CliApplicationMylistTest {
     @Test
     void addReportsCreatedWhenAniDBCreatesANewEntry() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(98765, true, false));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(98765, Result.CREATED));
         CliApplication application = application(client);
 
         List<CliFileResult> results = application.mylist(
@@ -117,16 +117,37 @@ class CliApplicationMylistTest {
     }
 
     @Test
+    void addKeepsAnExistingEntryWhenNoFieldFlagIsGiven() throws Exception {
+        AniDBFileClient client = identifiedClient();
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(55555, Result.KEPT));
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.ADD,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        ArgumentCaptor<AniDBFileClient.MylistEdit> edit = ArgumentCaptor.forClass(AniDBFileClient.MylistEdit.class);
+        verify(client).addToMylist(any(Job.class), any(), edit.capture());
+        assertTrue(edit.getValue().isEmpty());
+        assertEquals(CliFileResult.Status.MYLIST_PRESENT, result.status);
+        assertEquals("already listed (kept)", result.message);
+        assertFalse(result.failed());
+        assertEquals(55555, result.job.mylistId);
+    }
+
+    @Test
     void addReportsUpdatedWhenAniDBEditsAnExistingEntry() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(55555, false, true));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(55555, Result.EDITED));
         CliApplication application = application(client);
 
         List<CliFileResult> results = application.mylist(
                 List.of(mediaFile()),
                 CliApplication.MylistAction.ADD,
-                CliApplication.MylistOverrides.none(),
+                new CliApplication.MylistOverrides(null, null, null, "NAS", null),
                 silentOutput());
 
         assertEquals(1, results.size());
@@ -137,15 +158,14 @@ class CliApplicationMylistTest {
     @Test
     void addReportsFailedWhenAniDBRejectsTheEdit() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(55555, false, false));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(55555, Result.EDIT_REJECTED));
         when(client.getLastError()).thenReturn("Entry is locked");
         CliApplication application = application(client);
 
         List<CliFileResult> results = application.mylist(
                 List.of(mediaFile()),
                 CliApplication.MylistAction.ADD,
-                CliApplication.MylistOverrides.none(),
+                new CliApplication.MylistOverrides(true, null, null, null, null),
                 silentOutput());
 
         assertEquals(1, results.size());
@@ -274,10 +294,9 @@ class CliApplicationMylistTest {
     }
 
     @Test
-    void explicitMylistOverridesReplaceEveryConfiguredDefault() throws Exception {
+    void fieldFlagsFillTheNewEntryAndAreTheOnlyFieldsEditedOnAnExistingOne() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(123, true, false));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(123, Result.CREATED));
         CliApplication.MylistOverrides overrides =
                 new CliApplication.MylistOverrides(true, 4, "BluRay", "Shelf", "Loaned");
 
@@ -286,7 +305,8 @@ class CliApplicationMylistTest {
                 .getFirst();
 
         ArgumentCaptor<epox.webaom.data.Mylist> captured = ArgumentCaptor.forClass(epox.webaom.data.Mylist.class);
-        verify(client).addOrEditMylistEntry(any(Job.class), captured.capture());
+        ArgumentCaptor<AniDBFileClient.MylistEdit> edit = ArgumentCaptor.forClass(AniDBFileClient.MylistEdit.class);
+        verify(client).addToMylist(any(Job.class), captured.capture(), edit.capture());
         epox.webaom.data.Mylist mylist = captured.getValue();
         assertEquals(CliFileResult.Status.MYLIST_ADDED, result.status);
         assertEquals(4, mylist.state);
@@ -294,13 +314,14 @@ class CliApplicationMylistTest {
         assertEquals("Shelf", mylist.storage);
         assertEquals("BluRay", mylist.source);
         assertEquals("Loaned", mylist.other);
+        assertEquals(new AniDBFileClient.MylistEdit(4, true, "BluRay", "Shelf", "Loaned"), edit.getValue());
     }
 
     @Test
     void banDuringMylistWritesStopsTheBatchAndKeepsCompletedOutcomes() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(1, true, false))
+        when(client.addToMylist(any(Job.class), any(), any()))
+                .thenReturn(outcome(1, Result.CREATED))
                 .thenThrow(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
         List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"), mediaFile("c.mkv"), mediaFile("d.mkv"));
 
@@ -309,7 +330,7 @@ class CliApplicationMylistTest {
 
         assertEquals(5, stopped.exitCode());
         assertTrue(stopped.getMessage().contains("2 files were not tried."));
-        verify(client, times(2)).addOrEditMylistEntry(any(Job.class), any());
+        verify(client, times(2)).addToMylist(any(Job.class), any(), any());
         List<CliFileResult> completed = stopped.completedResults();
         assertEquals(2, completed.size());
         assertEquals(CliFileResult.Status.MYLIST_ADDED, completed.get(0).status);
@@ -336,6 +357,10 @@ class CliApplicationMylistTest {
         CliFileResult inFlight = stopped.completedResults().getFirst();
         assertEquals(CliFileResult.Status.FAILED, inFlight.status);
         assertTrue(inFlight.message.contains("may or may not have been applied"));
+    }
+
+    private static AniDBFileClient.MylistAddOutcome outcome(int listEntryId, Result result) {
+        return new AniDBFileClient.MylistAddOutcome(listEntryId, result);
     }
 
     private Path mediaFile(String name) throws Exception {

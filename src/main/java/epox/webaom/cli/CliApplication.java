@@ -882,7 +882,7 @@ public final class CliApplication implements AutoCloseable {
             return results;
         }
         connection();
-        Mylist defaults = mylistDefaults(overrides);
+        Mylist newEntry = mylistDefaults(overrides);
         for (int index = 0; index < results.size(); index++) {
             CliFileResult result = results.get(index);
             if (!canContinueAfterIdentify(result, false)) {
@@ -892,22 +892,29 @@ public final class CliApplication implements AutoCloseable {
                 switch (action) {
                     case ADD -> {
                         AniDBFileClient.MylistAddOutcome outcome =
-                                connection.addOrEditMylistEntry(result.job, defaults);
+                                connection.addToMylist(result.job, newEntry, overrides.edit());
                         if (!outcome.succeeded()) {
                             throw new IOException(connection.getLastError());
                         }
                         result.job.mylistId = outcome.listEntryId();
-                        if (outcome.created()) {
-                            result.status = CliFileResult.Status.MYLIST_ADDED;
-                        } else if (outcome.edited()) {
-                            result.status = CliFileResult.Status.MYLIST_ADDED;
-                            result.message = "Already in MyList; entry updated.";
-                        } else {
-                            // The entry exists but AniDB rejected the edit, so the requested state
-                            // was not applied; reporting success here would be a lie.
-                            result.status = CliFileResult.Status.FAILED;
-                            result.message = valueOr(
-                                    connection.getLastError(), "Already in MyList; entry could not be updated.");
+                        switch (outcome.result()) {
+                            case CREATED -> result.status = CliFileResult.Status.MYLIST_ADDED;
+                            case EDITED -> {
+                                result.status = CliFileResult.Status.MYLIST_ADDED;
+                                result.message = "Already in MyList; entry updated.";
+                            }
+                            case KEPT -> {
+                                // The user asked only that the file be listed; their entry stays as it was.
+                                result.status = CliFileResult.Status.MYLIST_PRESENT;
+                                result.message = "already listed (kept)";
+                            }
+                            default -> {
+                                // The entry exists but AniDB rejected the edit, so the requested fields
+                                // were not applied; reporting success here would be a lie.
+                                result.status = CliFileResult.Status.FAILED;
+                                result.message = valueOr(
+                                        connection.getLastError(), "Already in MyList; entry could not be updated.");
+                            }
                         }
                         recordPersistenceResult(
                                 result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
@@ -1006,9 +1013,15 @@ public final class CliApplication implements AutoCloseable {
         STATUS
     }
 
+    /** The MyList field flags given on the command line; a null field was not given. */
     public record MylistOverrides(Boolean watched, Integer state, String source, String storage, String other) {
         public static MylistOverrides none() {
             return new MylistOverrides(null, null, null, null, null);
+        }
+
+        /** The change to make to an existing entry: exactly the fields given, nothing from the config. */
+        AniDBFileClient.MylistEdit edit() {
+            return new AniDBFileClient.MylistEdit(state, watched, source, storage, other);
         }
     }
 
@@ -1172,6 +1185,7 @@ public final class CliApplication implements AutoCloseable {
         job.tthHash = hashes.get(FileHasher.Algorithm.TTH);
     }
 
+    /** A new entry: the configured defaults, with any field flags given in their place. */
     private Mylist mylistDefaults(MylistOverrides overrides) {
         Mylist mylist = new Mylist();
         mylist.state = overrides.state() == null ? options.getInteger(Options.INT_FILE_STATE) : overrides.state();
