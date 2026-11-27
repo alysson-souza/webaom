@@ -46,6 +46,7 @@ Unreleased:
 *A setting or rule containing an invisible control character could scramble the saved settings, including your login. WebAOM now leaves that character out when saving, and on the command line `config set` and `rules set` refuse such a value instead.
 *Desktop app: when AniDB answers with a server error, or with file data WebAOM can't read, the file is marked failed so it can be tried again, instead of being marked unknown.
 *Desktop app: files identified in an earlier session load their anime details again, which renaming and the file's details need.
+*Desktop app: a file that could not be added to MyList is marked failed so it can be added again, instead of being moved and shown as finished.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

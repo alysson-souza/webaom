@@ -584,7 +584,7 @@ class NetworkIOManagerTest {
     }
 
     @Test
-    void zeroMylistResponseStillAdvancesTheJobToFinished() throws Exception {
+    void aFailedMylistAddFailsTheJobSoItIsNeitherMovedNorFinished() throws Exception {
         Job job = createJob("add-zero.mkv", Job.ADDWAIT);
         job.anidbFile = identifiedFile(105);
         Mylist mylist = new Mylist();
@@ -599,9 +599,9 @@ class NetworkIOManagerTest {
 
         connectedManager(connection).run();
 
-        // TODO: Review whether a zero mylist ID should advance an add operation to a finished job.
         assertEquals(0, job.mylistId);
-        assertEquals(Job.FINISHED, job.getStatus());
+        assertEquals(Job.FAILED, job.getStatus());
+        assertEquals("Could not add to MyList. See the log for AniDB's answer.", job.errorMessage);
         verify(gui, never()).println("Added <span class=\"log-name\">add-zero.mkv</span> to mylist");
     }
 

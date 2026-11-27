@@ -291,10 +291,14 @@ public class NetworkIOManager implements Runnable {
         JobManager.updateStatus(job, Job.ADDING);
         AppContext.gui.status1("Adding " + job.getFile() + " to your list...");
         int listId = AppContext.conn.addFileToMylist(job, AppContext.gui.mylistOptionsPanel.getMylistData());
-        if (listId > 0) {
-            job.mylistId = listId;
-            AppContext.gui.println("Added " + HyperlinkBuilder.formatAsName(job.getFile()) + " to mylist");
+        if (listId <= 0) {
+            // Not moved or finished: the job stays failed, so the add can be retried.
+            job.setError("Could not add to MyList. See the log for AniDB's answer.");
+            JobManager.updateStatus(job, Job.FAILED);
+            return;
         }
+        job.mylistId = listId;
+        AppContext.gui.println("Added " + HyperlinkBuilder.formatAsName(job.getFile()) + " to mylist");
         JobManager.updateStatus(job, Job.ADDED);
     }
 
