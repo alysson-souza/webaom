@@ -1388,6 +1388,14 @@ public final class Cli implements Callable<Integer> {
                 Options options = application.options();
                 CliOutput output = root.output(spec);
                 output.printSetting("configuration", "Configuration", Path.of(options.getFilePath()));
+                // Names the active rules, as the process header does, so a new machine shows whether they came along.
+                output.printSetting(
+                        "rules",
+                        "Rules",
+                        "rename: "
+                                + CliApplication.rulesLabel(application.rules().getRenameRules(), null, true)
+                                + " | move: "
+                                + CliApplication.rulesLabel(application.rules().getMoveRules(), null, false));
                 output.printSetting(
                         "anidb.host", "AniDB host", valueOr(options.getString(Options.STR_HOST_URL), "api.anidb.net"));
                 output.printSetting(

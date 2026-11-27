@@ -240,6 +240,7 @@ class CliTest {
         assertEquals(
                 List.of(
                         "{\"key\":\"configuration\",\"value\":\"" + CliOutput.escape(config.toString()) + "\"}",
+                        "{\"key\":\"rules\",\"value\":\"rename: none | move: none\"}",
                         "{\"key\":\"anidb.host\",\"value\":\"api.anidb.net\"}",
                         "{\"key\":\"rename.auto\",\"value\":true}",
                         "{\"key\":\"mylist.add\",\"value\":false}",
@@ -250,6 +251,35 @@ class CliTest {
                 "[{\"key\":\"configuration\",\"value\":\"" + CliOutput.escape(config.toString()) + "\"},"
                         + "{\"key\":\"database\",\"value\":\"jdbc:postgresql://db.example/webaom?user=<redacted>\"}]",
                 path.out().trim());
+    }
+
+    @Test
+    void configShowNamesTheActiveRulesWithoutPrintingThem() throws Exception {
+        Path config = temporaryDirectory.resolve("config-show-rules-config");
+        Path rules = Files.writeString(
+                temporaryDirectory.resolve("custom.conf"),
+                "[rename]\nDO ADD '%ann'\nDO ADD ' - %enr'\n[move]\n# keep files here\n");
+        assertEquals(
+                0,
+                invoke("rules", "set", rules.toString(), "--config", config.toString())
+                        .exitCode());
+
+        Invocation show = invoke("config", "show", "--config", config.toString());
+
+        assertEquals(0, show.exitCode(), show.err());
+        List<String> lines = show.out().lines().toList();
+        assertTrue(lines.get(0).startsWith("Configuration:"), show.out());
+        assertEquals("Rules: rename: custom (2 lines) | move: none", lines.get(1));
+        Invocation fresh = invoke(
+                "config",
+                "show",
+                "--config",
+                temporaryDirectory.resolve("fresh-config").toString(),
+                "--format",
+                "jsonl");
+        assertTrue(
+                fresh.out().contains("{\"key\":\"rules\",\"value\":\"rename: default template | move: none\"}"),
+                fresh.out());
     }
 
     @Test

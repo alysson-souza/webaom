@@ -39,6 +39,7 @@ Unreleased:
 *Command line: new `process` command does what Start does in the desktop app: it identifies each file, adds it to MyList, and renames and moves it by your rules, following your settings unless you say otherwise with options such as `--no-mylist` or `--no-move`. It first shows what it will do, and in a terminal it asks before changing anything. In scripts and scheduled jobs it only shows the plan unless you add `--apply`. Results show how each step went for every file, so a file can be listed in MyList even when its rename failed.
 *Command line: `login` now checks your username, password and API key with AniDB before saving them, and first says where they will be saved and how well they are protected. If AniDB rejects them, or can't be reached, your saved login stays as it was. Use `--no-verify` to save without checking, for example while AniDB is down. `WEBAOM_USERNAME` and `WEBAOM_PASSWORD` no longer affect what `login` saves.
 *Command line: new `logout` command removes your saved AniDB password and API key, and turns off "store password" in the desktop app. Your username is kept.
+*Command line: `config show` names the rules in use, such as `rename: default template | move: none` or `rename: custom (5 lines)`, so on a new computer you can see whether your own rules are set up before the first rename.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
