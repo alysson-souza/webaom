@@ -255,8 +255,8 @@ public final class CliApplication implements AutoCloseable {
         }
         if (manager.isLegacySchemaUpgradeDeclined()) {
             return "The database schema must be upgraded before it can be used. Back up the database, then "
-                    + "run `webaom db upgrade` to grant consent (or open the database once in the WebAOM "
-                    + "desktop app instead).";
+                    + "run `" + LaunchedCommand.command("db upgrade") + "` to grant consent (or open the database "
+                    + "once in the WebAOM desktop app instead).";
         }
         String schemaFailure = manager.getSchemaFailureDetail();
         if (schemaFailure != null) {
@@ -937,7 +937,9 @@ public final class CliApplication implements AutoCloseable {
         String username = resolvedUsername();
         if (username == null || resolvedPassword() == null) {
             output.printCheck(
-                    "Credentials", "missing (run `webaom login` or set WEBAOM_USERNAME/WEBAOM_PASSWORD)", false);
+                    "Credentials",
+                    "missing (run `" + LaunchedCommand.command("login") + "` or set WEBAOM_USERNAME/WEBAOM_PASSWORD)",
+                    false);
             healthy = false;
         } else {
             output.printCheck("Credentials", "configured for " + username, true);
@@ -960,7 +962,8 @@ public final class CliApplication implements AutoCloseable {
         String password = resolvedPassword();
         if (username == null || password == null) {
             throw new CliException(
-                    "AniDB credentials are missing. Run `webaom login` or set WEBAOM_USERNAME and WEBAOM_PASSWORD.",
+                    "AniDB credentials are missing. Run `" + LaunchedCommand.command("login")
+                            + "` or set WEBAOM_USERNAME and WEBAOM_PASSWORD.",
                     CliExitCode.NEEDS_USER);
         }
 

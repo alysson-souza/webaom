@@ -141,6 +141,8 @@ public final class Cli implements Callable<Integer> {
         root.interactive = interactive;
         root.promptFactory = promptFactory;
         CommandLine commandLine = new CommandLine(root);
+        // Usage lines and hints name the command the user actually ran (JAR, AppImage, native launcher).
+        commandLine.setCommandName(LaunchedCommand.current());
         commandLine.setOut(out);
         commandLine.setErr(err);
         commandLine.setCaseInsensitiveEnumValuesAllowed(true);
@@ -176,8 +178,9 @@ public final class Cli implements Callable<Integer> {
             exception
                     .getCommandLine()
                     .getErr()
-                    .println(handlerStyle.detail(
-                            "Try '" + exception.getCommandLine().getCommandName() + " --help' for more information."));
+                    .println(handlerStyle.detail("Try '"
+                            + exception.getCommandLine().getCommandSpec().qualifiedName()
+                            + " --help' for more information."));
             return CliExitCode.USAGE;
         });
         int exitCode = commandLine.execute(args);

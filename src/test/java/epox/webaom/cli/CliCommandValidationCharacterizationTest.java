@@ -64,6 +64,8 @@ class CliCommandValidationCharacterizationTest {
         assertTrue(format.err().contains("Invalid value for option '--format'"));
         assertEquals(2, state.exitCode());
         assertTrue(state.err().contains("Invalid value for option '--state'"));
+        // The hint names the whole command path, not just the leaf "add".
+        assertTrue(state.err().contains("Try 'webaom mylist add --help'"));
     }
 
     @Test
