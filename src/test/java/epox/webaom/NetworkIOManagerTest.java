@@ -513,7 +513,7 @@ class NetworkIOManagerTest {
     }
 
     @Test
-    void identifyExistingFileLoadsGroupAndEpisodeButCurrentlySkipsAnime() throws Exception {
+    void identifyExistingFileLoadsGroupEpisodeAndAnime() throws Exception {
         Job job = createJob("cached.mkv", Job.IDENTWAIT);
         AniDBFile file = identifiedFile(102);
         file.setGroupId(12);
@@ -524,6 +524,8 @@ class NetworkIOManagerTest {
         Episode episode = new Episode(23);
         when(AppContext.cache.get(12, DatabaseManager.INDEX_GROUP)).thenReturn(group);
         when(AppContext.cache.get(23, DatabaseManager.INDEX_EPISODE)).thenReturn(episode);
+        Anime anime = new Anime(34);
+        when(AppContext.cache.get(34, DatabaseManager.INDEX_ANIME)).thenReturn(anime);
         when(AppContext.jobs.getJobNio()).thenReturn(job);
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenReturn(true);
@@ -532,9 +534,7 @@ class NetworkIOManagerTest {
 
         assertSame(group, file.getGroup());
         assertSame(episode, file.getEpisode());
-        // TODO: Review the repeated group-null check, which leaves anime unloaded after a group cache hit.
-        assertNull(file.getAnime());
-        verify(AppContext.cache, never()).get(34, DatabaseManager.INDEX_ANIME);
+        assertSame(anime, file.getAnime());
         assertEquals(Job.FINISHED, job.getStatus());
     }
 

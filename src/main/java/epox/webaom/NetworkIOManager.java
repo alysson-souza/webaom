@@ -270,7 +270,7 @@ public class NetworkIOManager implements Runnable {
                 job.anidbFile.setEpisode(
                         (Episode) AppContext.cache.get(job.anidbFile.getEpisodeId(), DatabaseManager.INDEX_EPISODE));
             }
-            if (job.anidbFile.getGroup() == null) {
+            if (job.anidbFile.getAnime() == null) {
                 job.anidbFile.setAnime(
                         (Anime) AppContext.cache.get(job.anidbFile.getAnimeId(), DatabaseManager.INDEX_ANIME));
             }

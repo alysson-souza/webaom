@@ -45,6 +45,7 @@ Unreleased:
 *Command line: new `jobs` command for the desktop app's Jobs list, without going online. `jobs list` shows each stored file with its ID and status, and can pick out files with `--status`, an anime title with `--anime`, or files no longer where WebAOM last saw them with `--missing`. `jobs show` prints what the info window shows for one file, and `jobs forget` removes files from the list, like "Remove from Jobs". Both accept the ID from `jobs list` or the stored path, even for a file that is gone. Files and MyList entries are not touched.
 *A setting or rule containing an invisible control character could scramble the saved settings, including your login. WebAOM now leaves that character out when saving, and on the command line `config set` and `rules set` refuse such a value instead.
 *Desktop app: when AniDB answers with a server error, or with file data WebAOM can't read, the file is marked failed so it can be tried again, instead of being marked unknown.
+*Desktop app: files identified in an earlier session load their anime details again, which renaming and the file's details need.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
