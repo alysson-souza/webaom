@@ -35,6 +35,7 @@ Unreleased:
 *Rules can end with a `// comment` after any action, including FAIL, FINISH and ASSUME. Before, a comment after those made the rule stop working, so the README's example for skipping a series did nothing.
 *Starting WebAOM without arguments on a computer with no screen, such as a NAS over SSH, now shows the command-line help instead of an error. If the desktop app fails to start, WebAOM says why in one line and reports the failure to whatever launched it.
 *Command line: `doctor`, `config show`, `config path`, `rules show` and `rules check` accept `--format json` and `--format jsonl` for scripts. `doctor` gives one entry per check, `config` one per setting, and `rules check` one per problem with its line number.
+*Command line: `identify`, `rename`, `hash` and `mylist` can read the files to work on from a list with `--files-from FILE`, or from another program with `--files-from -`, alongside any paths given directly. Add `-0` for lists separated by NUL characters, as `find -print0` and `fd -0` write them. An empty list is nothing to do and exits successfully.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

@@ -317,7 +317,8 @@ public final class CliApplication implements AutoCloseable {
                 output.notice("Skipped " + link + ": directory symlinks are not followed.");
             }
             List<Path> files = discovered.files();
-            if (files.isEmpty()) {
+            // An empty input list was already reported by whoever built it (an empty --files-from list).
+            if (files.isEmpty() && !inputs.isEmpty()) {
                 List<String> names = new ArrayList<>();
                 for (Path input : inputs) {
                     names.add(input.toAbsolutePath().normalize().toString());

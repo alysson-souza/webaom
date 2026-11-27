@@ -1120,6 +1120,93 @@ class CliTest {
     }
 
     @Test
+    void filesFromAListCombineWithPositionalPaths() throws Exception {
+        Path first = Files.writeString(temporaryDirectory.resolve("listed one.mkv"), "abc");
+        Path second = Files.writeString(temporaryDirectory.resolve("listed-two.mkv"), "def");
+        Path positional = Files.writeString(temporaryDirectory.resolve("positional.mkv"), "ghi");
+        Path list = Files.writeString(temporaryDirectory.resolve("list.txt"), first + "\n\n" + second + "\r\n");
+        Path config = temporaryDirectory.resolve("files-from-config");
+
+        Invocation invocation = invoke(
+                "hash",
+                positional.toString(),
+                "--files-from",
+                list.toString(),
+                "--config",
+                config.toString(),
+                "--format",
+                "jsonl");
+
+        assertEquals(0, invocation.exitCode(), invocation.err());
+        List<String> rows = invocation.out().lines().toList();
+        assertEquals(3, rows.size(), invocation.out());
+        assertTrue(invocation.out().contains(CliOutput.escape(first.toString())));
+        assertTrue(invocation.out().contains(CliOutput.escape(second.toString())));
+        assertTrue(invocation.out().contains(CliOutput.escape(positional.toString())));
+    }
+
+    @Test
+    void filesFromStandardInputCanBeNulSeparated() throws Exception {
+        Path first = Files.writeString(temporaryDirectory.resolve("line\nbreak.mkv"), "abc");
+        Path second = Files.writeString(temporaryDirectory.resolve("second.mkv"), "def");
+        Path config = temporaryDirectory.resolve("files-from-null-config");
+
+        Invocation invocation = invokeWithInput(
+                first + "\0" + second + "\0",
+                "hash",
+                "--files-from",
+                "-",
+                "-0",
+                "--config",
+                config.toString(),
+                "--format",
+                "json");
+
+        assertEquals(0, invocation.exitCode(), invocation.err());
+        assertTrue(invocation.out().contains(CliOutput.escape(first.toString())), invocation.out());
+        assertTrue(invocation.out().contains(CliOutput.escape(second.toString())), invocation.out());
+    }
+
+    @Test
+    void anEmptyFilesFromListIsZeroWork() throws Exception {
+        Path list = Files.writeString(temporaryDirectory.resolve("empty-list.txt"), "");
+        Path config = temporaryDirectory.resolve("empty-list-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + temporaryDirectory.resolve("empty-list.sqlite"));
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation json =
+                invoke("hash", "--files-from", list.toString(), "--config", config.toString(), "--format", "json");
+        Invocation jsonl = invokeWithInput(
+                "", "identify", "--files-from", "-", "--null", "--config", config.toString(), "--format", "jsonl");
+
+        assertEquals(0, json.exitCode(), json.err());
+        assertEquals("[]", json.out().trim());
+        assertTrue(json.err().contains("No files listed"), json.err());
+        assertEquals(0, jsonl.exitCode(), jsonl.err());
+        assertTrue(jsonl.out().isEmpty());
+    }
+
+    @Test
+    void filesFromNeedsAReadableListAndNullNeedsFilesFrom() throws Exception {
+        Path file = Files.writeString(temporaryDirectory.resolve("null-only.mkv"), "abc");
+
+        Invocation missingList = invoke(
+                "hash",
+                "--files-from",
+                temporaryDirectory.resolve("no-list.txt").toString());
+        Invocation nullAlone = invoke("hash", "-0", file.toString());
+        Invocation nothing = invoke("hash");
+
+        assertEquals(2, missingList.exitCode());
+        assertTrue(missingList.err().contains("no-list.txt"), missingList.err());
+        assertEquals(2, nullAlone.exitCode());
+        assertTrue(nullAlone.err().contains("--files-from"), nullAlone.err());
+        assertEquals(2, nothing.exitCode());
+        assertTrue(nothing.err().contains("Missing required parameter"), nothing.err());
+    }
+
+    @Test
     void anEmptyInboxNeedsNoAniDBLogin() throws Exception {
         Path inbox = Files.createDirectory(temporaryDirectory.resolve("empty-mylist-inbox"));
         Path config = temporaryDirectory.resolve("empty-mylist-config");

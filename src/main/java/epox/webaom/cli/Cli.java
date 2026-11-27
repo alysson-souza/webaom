@@ -476,13 +476,66 @@ public final class Cli implements Callable<Integer> {
         }
 
         @Parameters(
-                arity = "1..*",
+                arity = "0..*",
                 paramLabel = "PATH",
                 description = "Files to process, or directories to scan recursively for the configured file types.")
-        protected List<Path> paths;
+        private List<Path> positionalPaths = List.of();
+
+        @Option(
+                names = "--files-from",
+                paramLabel = "FILE",
+                description = "Also process the paths listed in FILE, one per line; - reads standard input. An empty "
+                        + "list is nothing to do.")
+        private String filesFrom;
+
+        @Option(
+                names = {"-0", "--null"},
+                description = "Paths in the --files-from list are separated by NUL characters, as `find -print0` "
+                        + "and `fd -0` write them, instead of by lines.")
+        private boolean nullSeparated;
 
         protected Cli root() {
             return Cli.root(spec);
+        }
+
+        /**
+         * The paths to work on: the positional ones, then those listed by {@code --files-from}. Without a
+         * {@code PATH} or a list there is nothing to name, which is a usage error; an empty list is not.
+         */
+        protected List<Path> paths(CliOutput output) throws CliException {
+            if (nullSeparated && filesFrom == null) {
+                throw new CommandLine.ParameterException(
+                        spec.commandLine(), "-0/--null needs --files-from: it says how that list is separated.");
+            }
+            if (filesFrom == null) {
+                if (positionalPaths.isEmpty()) {
+                    throw new CommandLine.ParameterException(
+                            spec.commandLine(), "Missing required parameter: 'PATH' (or --files-from FILE)");
+                }
+                return positionalPaths;
+            }
+            List<Path> paths = new ArrayList<>(positionalPaths);
+            String source = "-".equals(filesFrom) ? "standard input" : filesFrom;
+            for (String entry : root().readInput(filesFrom).split(nullSeparated ? "\0" : "\n")) {
+                String name = !nullSeparated && entry.endsWith("\r") ? entry.substring(0, entry.length() - 1) : entry;
+                if (name.isEmpty()) {
+                    continue;
+                }
+                try {
+                    paths.add(Path.of(name));
+                } catch (java.nio.file.InvalidPathException exception) {
+                    throw new CliException(
+                            "Invalid path in " + source + ": " + usefulMessage(exception)
+                                    + (nullSeparated ? "" : " (for NUL-separated input, add -0)"),
+                            CliExitCode.USAGE,
+                            exception);
+                }
+            }
+            if (paths.isEmpty()) {
+                // Nothing to do is not a failure (F22): the run reports no files and exits 0.
+                output.notice("No files listed in " + source + ".");
+            }
+            return paths;
         }
     }
 
@@ -500,6 +553,7 @@ public final class Cli implements Callable<Integer> {
         public Integer call() throws Exception {
             Cli root = root();
             CliOutput output = root.output(spec);
+            List<Path> paths = paths(output);
             try (CliApplication application = root.open(true)) {
                 List<CliFileResult> results = runFiles(
                         output,
@@ -550,6 +604,7 @@ public final class Cli implements Callable<Integer> {
             if (rulesFile != null) {
                 override = RuleDocument.parse(readFile(rulesFile));
             }
+            List<Path> paths = paths(output);
             try (CliApplication application = root.open(true)) {
                 RuleDocument rules = override;
                 List<CliFileResult> results = runFiles(
@@ -604,6 +659,7 @@ public final class Cli implements Callable<Integer> {
 
             Cli root = root();
             CliOutput output = root.output(spec);
+            List<Path> paths = paths(output);
             try (CliApplication application = root.open(false)) {
                 List<CliFileResult> results = runFiles(
                         output,
@@ -642,6 +698,7 @@ public final class Cli implements Callable<Integer> {
         public Integer call() throws Exception {
             Cli root = root();
             CliOutput output = root.output(spec);
+            List<Path> paths = paths(output);
             try (CliApplication application = root.open(true)) {
                 List<CliFileResult> results = runFiles(
                         output,
