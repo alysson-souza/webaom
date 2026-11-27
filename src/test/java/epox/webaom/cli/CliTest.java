@@ -289,17 +289,14 @@ class CliTest {
         result.status = CliFileResult.Status.SKIPPED;
         result.message = "symlink can't be moved";
         StringWriter out = new StringWriter();
+        StringWriter err = new StringWriter();
 
-        new CliOutput(
-                        new PrintWriter(out, true),
-                        new PrintWriter(new StringWriter(), true),
-                        CliOutput.Format.TABLE,
-                        false,
-                        false)
+        new CliOutput(new PrintWriter(out, true), new PrintWriter(err, true), CliOutput.Format.TABLE, false, false)
                 .printResults(List.of(result), CliOutput.ResultView.RENAME_PREVIEW);
 
         assertTrue(out.toString().contains("skipped: symlink can't be moved"), out.toString());
-        assertTrue(out.toString().contains("0 failed"), out.toString());
+        // The summary is not a result row; it goes to stderr in every format.
+        assertTrue(err.toString().contains("0 failed"), err.toString());
     }
 
     @Test

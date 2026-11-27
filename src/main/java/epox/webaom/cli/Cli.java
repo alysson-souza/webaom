@@ -326,16 +326,24 @@ public final class Cli implements Callable<Integer> {
         List<CliFileResult> run() throws CliException;
     }
 
+    /**
+     * Runs a file command whose results stream to stdout as each file finishes. When the run stops early, the
+     * results it completed are still written, JSON as one valid array, before the reason goes to stderr.
+     */
     static List<CliFileResult> runFiles(CliOutput output, CliOutput.ResultView view, FileRun run) throws CliException {
+        output.beginResults(view);
+        List<CliFileResult> results;
         try {
-            return run.run();
+            results = run.run();
         } catch (CliException exception) {
             List<CliFileResult> completed = exception.completedResults();
             if (completed != null) {
-                output.printPartialResults(completed, view);
+                output.finishStoppedResults(completed);
             }
             throw exception;
         }
+        output.finishResults(results);
+        return results;
     }
 
     public static final class VersionProvider implements CommandLine.IVersionProvider {
@@ -388,7 +396,6 @@ public final class Cli implements Callable<Integer> {
                         CliOutput.ResultView.IDENTIFY,
                         () -> application.identify(
                                 paths, output, refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE));
-                output.printResults(results, CliOutput.ResultView.IDENTIFY);
                 return resultCode(results);
             }
         }
@@ -445,10 +452,9 @@ public final class Cli implements Callable<Integer> {
                                 output,
                                 refresh ? CliApplication.Refresh.FULL : CliApplication.Refresh.NONE,
                                 followLinks));
-                output.printResults(results, CliOutput.ResultView.RENAME_PREVIEW);
-                if (!apply && format == Format.TABLE && !results.isEmpty()) {
+                if (!apply && !results.isEmpty()) {
                     long changes = plannedChangeCount(results);
-                    output.printWarning("Preview only. Run again with --apply to change " + changes + " file"
+                    output.notice("Preview only. Run again with --apply to change " + changes + " file"
                             + (changes == 1 ? "." : "s."));
                 }
                 return resultCode(results);
@@ -487,8 +493,8 @@ public final class Cli implements Callable<Integer> {
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
-                List<CliFileResult> results = application.hash(paths, algorithms, output);
-                output.printResults(results, CliOutput.ResultView.STANDARD);
+                List<CliFileResult> results = runFiles(
+                        output, CliOutput.ResultView.STANDARD, () -> application.hash(paths, algorithms, output));
                 return resultCode(results);
             }
         }
@@ -526,7 +532,6 @@ public final class Cli implements Callable<Integer> {
                         output,
                         CliOutput.ResultView.STANDARD,
                         () -> application.mylist(paths, action(), overrides(), output));
-                output.printResults(results, CliOutput.ResultView.STANDARD);
                 return resultCode(results);
             }
         }

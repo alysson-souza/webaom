@@ -338,6 +338,7 @@ public final class CliApplication implements AutoCloseable {
                 result.message = exception.getMessage();
             }
             results.add(result);
+            output.emit(result);
         }
         return results;
     }
@@ -365,15 +366,17 @@ public final class CliApplication implements AutoCloseable {
      * time of the file it replaced.
      */
     public List<CliFileResult> identify(List<Path> inputs, CliOutput output, Refresh refresh) throws CliException {
-        return identify(inputs, output, refresh, "identify these files", false);
+        return identify(inputs, output, refresh, "identify these files", false, true);
     }
 
     /**
      * Identifies files after checking, before anything is hashed, that a login is available when the run
      * needs AniDB. {@code purpose} completes "AniDB login required to ..." in the message when it is not.
+     * With {@code emitRows} each file's result is written as soon as it is identified; otherwise the caller
+     * writes it once the later steps are done.
      */
     private List<CliFileResult> identify(
-            List<Path> inputs, CliOutput output, Refresh refresh, String purpose, boolean followLinks)
+            List<Path> inputs, CliOutput output, Refresh refresh, String purpose, boolean followLinks, boolean emitRows)
             throws CliException {
         List<Path> files = discover(inputs, output, followLinks);
         List<Job> jobs = new ArrayList<>(files.size());
@@ -407,6 +410,9 @@ public final class CliApplication implements AutoCloseable {
             } catch (Exception exception) {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);
+            }
+            if (emitRows) {
+                output.emit(result);
             }
         }
         return results;
@@ -576,7 +582,7 @@ public final class CliApplication implements AutoCloseable {
         if (followLinks) {
             output.notice("Rename is following symlinks: linked files are renamed where they are stored.");
         }
-        List<CliFileResult> results = identify(inputs, output, refresh, "identify these files", followLinks);
+        List<CliFileResult> results = identify(inputs, output, refresh, "identify these files", followLinks, false);
         Rules effectiveRules = new Rules();
         if (options.getString(Options.STR_RENAME_RULES) != null || options.getString(Options.STR_MOVE_RULES) != null) {
             effectiveRules.loadFromOptions(options);
@@ -1024,7 +1030,7 @@ public final class CliApplication implements AutoCloseable {
         // whose file is unchanged on disk. REMOVE always hashes and resolves the entry from that hash: a
         // replacement can keep the old size and time, and removing the wrong entry can't be undone.
         Refresh refresh = action == MylistAction.REMOVE ? Refresh.FULL : Refresh.REMOTE;
-        List<CliFileResult> results = identify(inputs, output, refresh, "update MyList for these files", false);
+        List<CliFileResult> results = identify(inputs, output, refresh, "update MyList for these files", false, false);
         if (results.isEmpty()) {
             return results;
         }
@@ -1033,6 +1039,7 @@ public final class CliApplication implements AutoCloseable {
         for (int index = 0; index < results.size(); index++) {
             CliFileResult result = results.get(index);
             if (!canContinueAfterIdentify(result, false)) {
+                output.emit(result);
                 continue;
             }
             try {
@@ -1096,6 +1103,7 @@ public final class CliApplication implements AutoCloseable {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = usefulMessage(exception);
             }
+            output.emit(result);
         }
         return results;
     }
@@ -1113,6 +1121,7 @@ public final class CliApplication implements AutoCloseable {
             if (job == null) {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = "File is already queued.";
+                output.emit(result);
                 continue;
             }
             result.job = job;
@@ -1120,10 +1129,12 @@ public final class CliApplication implements AutoCloseable {
                 result.status = CliFileResult.Status.NOT_CACHED;
                 result.message = "WebAOM has no identification stored for this file. Run `"
                         + LaunchedCommand.command("identify") + "` to look it up.";
+                output.emit(result);
                 continue;
             }
             result.hashes = jobHashes(job);
             result.status = job.mylistId > 0 ? CliFileResult.Status.MYLIST_PRESENT : CliFileResult.Status.MYLIST_ABSENT;
+            output.emit(result);
         }
         return results;
     }

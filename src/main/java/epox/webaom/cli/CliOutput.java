@@ -19,9 +19,13 @@ package epox.webaom.cli;
 import epox.util.StringUtilities;
 import epox.webaom.data.AniDBFile;
 import java.io.PrintWriter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -46,6 +50,9 @@ public final class CliOutput {
     private final boolean quiet;
     private final boolean verbose;
     private final CliStyle style;
+    private ResultView resultView = ResultView.STANDARD;
+    private final List<CliFileResult> bufferedJson = new ArrayList<>();
+    private final Set<CliFileResult> emitted = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public CliOutput(PrintWriter out, PrintWriter err, Format format, boolean quiet, boolean verbose) {
         this(out, err, format, quiet, verbose, CliStyle.plain());
@@ -85,28 +92,71 @@ public final class CliOutput {
      * text the user must read before answering a prompt.
      */
     public void notice(String message) {
-        err.println(style.warning(message));
+        stderr(style.warning(message));
+    }
+
+    private void stderr(String rendered) {
+        err.println(rendered);
         err.flush();
     }
 
+    /** Writes a finished run's results at once: rows on stdout, then the summary on stderr. */
     public void printResults(List<CliFileResult> results, ResultView view) {
+        beginResults(view);
+        finishResults(results);
+    }
+
+    /** Starts a run whose results are written with {@link #emit} as each file finishes. */
+    public void beginResults(ResultView view) {
+        resultView = view;
+        bufferedJson.clear();
+        emitted.clear();
+    }
+
+    /**
+     * Writes one file's result as soon as its outcome is known: a table row or a JSONL line at once, while JSON
+     * keeps it for the array written at the end. A result already written is not written again.
+     */
+    public void emit(CliFileResult result) {
+        if (!emitted.add(result)) {
+            return;
+        }
         switch (format) {
-            case TABLE -> printTable(results, view);
-            case JSON -> out.println(results.stream().map(this::toJson).collect(Collectors.joining(",", "[", "]")));
-            case JSONL -> results.forEach(result -> out.println(toJson(result)));
+            case TABLE -> printTableRow(result, resultView);
+            case JSON -> bufferedJson.add(result);
+            case JSONL -> out.println(toJson(result));
         }
         out.flush();
     }
 
     /**
-     * Writes the results a run completed before it stopped early. Structured formats always get a valid
-     * document, even an empty one; a table with no rows prints nothing, leaving the reason on stderr.
+     * Ends a run that finished: writes any result not written yet, the JSON array, and the summary on stderr.
      */
-    public void printPartialResults(List<CliFileResult> results, ResultView view) {
-        if (format == Format.TABLE && results.isEmpty()) {
-            return;
+    public void finishResults(List<CliFileResult> results) {
+        writeRemaining(results);
+        if (!results.isEmpty()) {
+            long failed = results.stream().filter(CliFileResult::failed).count();
+            String summary =
+                    results.size() + " file" + (results.size() == 1 ? "" : "s") + ", " + failed + " failed or unknown";
+            stderr(failed == 0 ? style.success(summary) : style.error(summary));
         }
-        printResults(results, view);
+    }
+
+    /**
+     * Ends a run that stopped early with the results it completed. JSON still gets one valid array, even an
+     * empty one; the reason the run stopped goes to stderr from the caller.
+     */
+    public void finishStoppedResults(List<CliFileResult> completed) {
+        writeRemaining(completed);
+    }
+
+    private void writeRemaining(List<CliFileResult> results) {
+        results.forEach(this::emit);
+        if (format == Format.JSON) {
+            out.println(bufferedJson.stream().map(this::toJson).collect(Collectors.joining(",", "[", "]")));
+            bufferedJson.clear();
+        }
+        out.flush();
     }
 
     public void printText(String text) {
@@ -143,24 +193,17 @@ public final class CliOutput {
         out.flush();
     }
 
-    private void printTable(List<CliFileResult> results, ResultView view) {
-        for (CliFileResult result : results) {
-            if (view == ResultView.RENAME_PREVIEW && result.target != null) {
-                printRenamePreview(result);
-                continue;
-            }
-
-            CliIdentification identification = CliIdentification.from(result.job);
-            if (view == ResultView.IDENTIFY && identification != null) {
-                printIdentification(result, identification);
-            } else {
-                printCompactResult(result);
-            }
+    private void printTableRow(CliFileResult result, ResultView view) {
+        if (view == ResultView.RENAME_PREVIEW && result.target != null) {
+            printRenamePreview(result);
+            return;
         }
-        long failed = results.stream().filter(CliFileResult::failed).count();
-        String summary =
-                results.size() + " file" + (results.size() == 1 ? "" : "s") + ", " + failed + " failed or unknown";
-        out.println(failed == 0 ? style.success(summary) : style.error(summary));
+        CliIdentification identification = CliIdentification.from(result.job);
+        if (view == ResultView.IDENTIFY && identification != null) {
+            printIdentification(result, identification);
+        } else {
+            printCompactResult(result);
+        }
     }
 
     private void printRenamePreview(CliFileResult result) {
