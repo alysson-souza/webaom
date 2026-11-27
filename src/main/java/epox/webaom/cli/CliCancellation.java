@@ -59,6 +59,7 @@ final class CliCancellation {
     private Runnable onFirstSignal = () -> {};
     private Runnable onSecondSignal = () -> {};
     private int signalCount;
+    private Handle installed;
     private boolean uninterruptible;
     private volatile boolean cancelled;
 
@@ -87,7 +88,40 @@ final class CliCancellation {
 
     /** Delivers Ctrl-C to this run until the returned handle is closed. */
     Handle handleSignals() {
-        return signals.install(this::signal);
+        synchronized (this) {
+            installed = signals.install(this::signal);
+        }
+        return () -> {
+            Handle current;
+            synchronized (this) {
+                current = installed;
+                installed = null;
+            }
+            if (current != null) {
+                current.close();
+            }
+        };
+    }
+
+    /**
+     * Stops delivering Ctrl-C to this run while a prompt reads it itself, as the cancel key, until the returned
+     * handle is closed. Does nothing when no signals are being handled.
+     */
+    Handle liftSignals() {
+        Handle current;
+        synchronized (this) {
+            current = installed;
+            installed = null;
+        }
+        if (current == null) {
+            return () -> {};
+        }
+        current.close();
+        return () -> {
+            synchronized (this) {
+                installed = signals.install(this::signal);
+            }
+        };
     }
 
     /** One Ctrl-C. */

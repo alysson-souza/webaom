@@ -36,6 +36,7 @@ Unreleased:
 *Starting WebAOM without arguments on a computer with no screen, such as a NAS over SSH, now shows the command-line help instead of an error. If the desktop app fails to start, WebAOM says why in one line and reports the failure to whatever launched it.
 *Command line: `doctor`, `config show`, `config path`, `rules show` and `rules check` accept `--format json` and `--format jsonl` for scripts. `doctor` gives one entry per check, `config` one per setting, and `rules check` one per problem with its line number.
 *Command line: `identify`, `rename`, `hash` and `mylist` can read the files to work on from a list with `--files-from FILE`, or from another program with `--files-from -`, alongside any paths given directly. Add `-0` for lists separated by NUL characters, as `find -print0` and `fd -0` write them. An empty list is nothing to do and exits successfully.
+*Command line: new `process` command does what Start does in the desktop app: it identifies each file, adds it to MyList, and renames and moves it by your rules, following your settings unless you say otherwise with options such as `--no-mylist` or `--no-move`. It first shows what it will do, and in a terminal it asks before changing anything. In scripts and scheduled jobs it only shows the plan unless you add `--apply`. Results show how each step went for every file, so a file can be listed in MyList even when its rename failed.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

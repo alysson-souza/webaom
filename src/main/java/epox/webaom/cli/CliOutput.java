@@ -41,7 +41,9 @@ public final class CliOutput {
     public enum ResultView {
         STANDARD,
         IDENTIFY,
-        RENAME_PREVIEW
+        RENAME_PREVIEW,
+        /** One status per step of {@code process}, with the identification and the full destination. */
+        PROCESS
     }
 
     private final PrintWriter out;
@@ -144,6 +146,14 @@ public final class CliOutput {
             }
             out.flush();
         });
+    }
+
+    /**
+     * Lets results already written be written again by {@link #emit}: the rows of a plan shown before the user
+     * approved it, which are written once more with what applying them did.
+     */
+    void reopen(List<CliFileResult> results) {
+        results.forEach(emitted::remove);
     }
 
     /**
@@ -310,6 +320,10 @@ public final class CliOutput {
     }
 
     private void printTableRow(CliFileResult result, ResultView view) {
+        if (view == ResultView.PROCESS && result.steps != null) {
+            printProcessRow(result, result.steps);
+            return;
+        }
         if (view == ResultView.RENAME_PREVIEW && result.target != null) {
             printRenamePreview(result);
             return;
@@ -339,6 +353,46 @@ public final class CliOutput {
             out.println(style.label("  Detail:") + " " + style.detail(result.message));
         }
         out.println();
+    }
+
+    /**
+     * One file of a {@code process} run: the source, then a line per step. The identification names the episode,
+     * and the destination is shown in full, wrapping rather than cut, since two can differ only at the end.
+     */
+    private void printProcessRow(CliFileResult result, CliFileResult.Steps steps) {
+        out.println(style.path(result.source));
+        String identify = step(steps.identify);
+        if (CliApplication.isIdentified(result.job)) {
+            AniDBFile file = result.job.anidbFile;
+            identify += " "
+                    + style.webLink(file.getFileUrl(), title(file) + " — " + episode(file) + " [" + group(file) + "]");
+        }
+        out.println(style.label("  Identify:") + " " + identify);
+        if (steps.mylist != null) {
+            out.println(style.label("  MyList:") + "   " + step(steps.mylist));
+        }
+        if (steps.rename != null) {
+            boolean showTarget =
+                    result.target != null && !CliApplication.rulesLeavePathUnchanged(result.source, result.target);
+            out.println(style.label("  Rename:") + "   " + step(steps.rename)
+                    + (showTarget ? " " + style.warning("→") + " " + style.path(result.target) : ""));
+            for (CliFileResult.CompanionMove companionMove : result.companionMoves) {
+                out.println(style.label("  Companion:") + " " + style.path(companionMove.source) + " "
+                        + style.warning("→") + " " + style.path(companionMove.target));
+            }
+        }
+        if (result.message != null && (verbose || result.failed() || result.status == CliFileResult.Status.SKIPPED)) {
+            out.println(style.label("  Detail:") + "   " + style.detail(result.message));
+        }
+        out.println();
+    }
+
+    private String step(String outcome) {
+        return switch (outcome) {
+            case "failed", "unknown", "outcome unknown" -> style.error(outcome);
+            case "matched", "added", "edited", "kept", "renamed", "moved" -> style.success(outcome);
+            default -> style.text(outcome);
+        };
     }
 
     private void printCompactResult(CliFileResult result) {
@@ -517,6 +571,11 @@ public final class CliOutput {
         if (result.target != null) {
             json.string("target", result.target.toString());
             json.bool("applied", result.applied);
+        }
+        if (result.steps != null) {
+            json.optionalString("identify", result.steps.identify);
+            json.optionalString("mylist", result.steps.mylist);
+            json.optionalString("rename", result.steps.rename);
         }
         if (result.message != null) {
             json.string("message", result.message);

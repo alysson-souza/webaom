@@ -53,6 +53,8 @@ public final class CliFileResult {
     public boolean persistenceFailed;
     public Map<FileHasher.Algorithm, String> hashes = Map.of();
     public final List<CompanionMove> companionMoves = new ArrayList<>();
+    /** What each step of a {@code process} run did, or will do in a preview; null for every other command. */
+    public Steps steps;
 
     public CliFileResult(Path source) {
         this.source = source;
@@ -63,6 +65,27 @@ public final class CliFileResult {
                 || status == Status.UNKNOWN
                 || status == Status.OUTCOME_UNKNOWN
                 || persistenceFailed;
+    }
+
+    /**
+     * One status per step of a {@code process} run, so that "identified, added to MyList, rename failed" can be
+     * told apart. A step that is off, or that doesn't apply to the file, is null.
+     */
+    public static final class Steps {
+        /** {@code matched}, {@code unknown} or {@code failed}. */
+        public String identify;
+        /**
+         * In a preview, the action: {@code add if absent}, {@code already listed (kept)}, or {@code add if absent;
+         * otherwise set ...} when field options were given. Once applied: {@code added}, {@code edited},
+         * {@code kept}, {@code failed}, {@code outcome unknown} or {@code skipped}.
+         */
+        public String mylist;
+        /**
+         * In a preview: {@code rename}, {@code move}, {@code unchanged}, {@code skipped} or {@code failed}. Once
+         * applied: {@code renamed}, {@code moved}, {@code unchanged}, {@code skipped}, {@code not started} or
+         * {@code failed}.
+         */
+        public String rename;
     }
 
     /** A subtitle or other companion file that follows the primary file's rename. */

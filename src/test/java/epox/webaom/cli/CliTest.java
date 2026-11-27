@@ -49,6 +49,7 @@ class CliTest {
         Invocation invocation = invoke("--help");
 
         assertEquals(0, invocation.exitCode());
+        assertTrue(invocation.out().contains("process"));
         assertTrue(invocation.out().contains("identify"));
         assertTrue(invocation.out().contains("rename"));
         assertTrue(invocation.out().contains("mylist"));
@@ -1220,6 +1221,117 @@ class CliTest {
         assertEquals(0, invocation.exitCode());
         assertEquals("[]", invocation.out().trim());
         assertFalse(invocation.err().contains("credentials"));
+    }
+
+    @Test
+    void processOptionsThatContradictEachOtherAreUsageErrorsBeforeAnyFileIsRead() {
+        String notRead = temporaryDirectory.resolve("not-read.mkv").toString();
+        String[][] contradictions = {
+            {"--apply", "--dry-run"},
+            {"--no-rename", "--move"},
+            {"--no-mylist", "--watched"},
+            {"--no-rename", "--rules"}
+        };
+
+        for (String[] options : contradictions) {
+            List<String> arguments = new java.util.ArrayList<>(List.of("process", notRead));
+            arguments.addAll(List.of(options));
+            if (options[1].equals("--rules")) {
+                arguments.add("no-such-rules.txt");
+            }
+            Invocation invocation = invoke(arguments.toArray(String[]::new));
+
+            assertEquals(2, invocation.exitCode(), String.join(" ", options));
+            assertTrue(
+                    invocation.err().contains(options[0] + " and " + options[1] + " contradict each other"),
+                    invocation.err());
+            assertTrue(invocation.err().contains("process --help"), invocation.err());
+        }
+    }
+
+    @Test
+    void anOptionForAProcessActionTheConfigurationTurnsOffIsAUsageError() throws Exception {
+        Path file = Files.writeString(temporaryDirectory.resolve("episode.mkv"), "abc");
+        Path config = processConfig("actions-off", false, false);
+
+        Invocation storage = invoke("process", file.toString(), "--storage", "NAS", "--config", config.toString());
+        Invocation move = invoke("process", file.toString(), "--move", "--config", config.toString());
+
+        assertEquals(2, storage.exitCode());
+        assertTrue(storage.err().contains("--storage needs MyList"), storage.err());
+        assertTrue(storage.err().contains("--mylist"), storage.err());
+        assertEquals(2, move.exitCode());
+        assertTrue(move.err().contains("--move needs renaming"), move.err());
+    }
+
+    @Test
+    void processAsksOnlyWhenEveryStreamIsATerminalAndTheResultsAreATable() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                System.getenv("WEBAOM_USERNAME") == null && System.getenv("WEBAOM_PASSWORD") == null);
+        Path file = Files.writeString(temporaryDirectory.resolve("episode.mkv"), "abc");
+        String config = processConfig("modes", true, true).toString();
+        String path = file.toString();
+        CliPrompt.Factory noPrompt = style -> {
+            throw new AssertionError("Nothing was planned, so nothing may be asked");
+        };
+
+        // Each run stops at the missing login, after the header and before the first file is hashed.
+        String asks = processHeader(true, true, noPrompt, "process", path, "--config", config);
+        String logged = processHeader(true, false, noPrompt, "process", path, "--config", config);
+        String json = processHeader(true, true, noPrompt, "process", path, "--format", "json", "--config", config);
+        String dryRun = processHeader(true, true, noPrompt, "process", path, "--dry-run", "--config", config);
+        String apply = processHeader(false, false, noPrompt, "process", path, "--apply", "--config", config);
+        String options = processHeader(
+                false, false, noPrompt, "process", path, "--no-mylist", "--rename", "--no-move", "--config", config);
+
+        assertEquals(
+                "Preview with confirmation | 1 file | MyList on (config) | rename: default template (config) | "
+                        + "move: none",
+                asks);
+        assertTrue(logged.startsWith("Preview only | 1 file"), logged);
+        assertTrue(json.startsWith("Preview only | 1 file"), json);
+        assertTrue(dryRun.startsWith("Preview only | 1 file"), dryRun);
+        assertTrue(apply.startsWith("Applying | 1 file"), apply);
+        assertEquals(
+                "Preview only | 1 file | MyList off (--no-mylist) | rename: default template (--rename) | move: off "
+                        + "(--no-move)",
+                options);
+    }
+
+    /** Runs process, which must stop for want of a login, and returns the header it wrote first. */
+    private static String processHeader(
+            boolean interactive, boolean stderrTerminal, CliPrompt.Factory prompts, String... arguments) {
+        StringWriter outBuffer = new StringWriter();
+        StringWriter errBuffer = new StringWriter();
+        int exitCode = Cli.execute(
+                new PrintWriter(outBuffer, true),
+                new PrintWriter(errBuffer, true),
+                interactive,
+                stderrTerminal,
+                prompts,
+                arguments);
+        assertEquals(4, exitCode, errBuffer.toString());
+        assertTrue(errBuffer.toString().contains("AniDB login required to process these files."));
+        // Terminal styling is on when stdout is a terminal; the words are what matter here.
+        return errBuffer
+                .toString()
+                .lines()
+                .findFirst()
+                .orElse("")
+                .replaceAll("\u001B\\[[0-9;]*m", "")
+                .strip();
+    }
+
+    /** A configuration with its own database, the desktop app's default rules, and the two actions set. */
+    private Path processConfig(String name, boolean addToMylist, boolean autoRename) {
+        Path config = temporaryDirectory.resolve(name + "-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + temporaryDirectory.resolve(name + ".sqlite"));
+        options.setBoolean(Options.BOOL_ADD_FILE, addToMylist);
+        options.setBoolean(Options.BOOL_AUTO_RENAME, autoRename);
+        new Rules().saveToOptions(options);
+        assertTrue(options.saveToFileUnchecked());
+        return config;
     }
 
     private static Invocation invoke(String... arguments) {

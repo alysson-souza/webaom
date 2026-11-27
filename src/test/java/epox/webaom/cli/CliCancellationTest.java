@@ -100,6 +100,25 @@ class CliCancellationTest {
         assertEquals("webaom hash a.mkv", cancellation.rerunCommand());
     }
 
+    @Test
+    void aPromptCanTakeCtrlCForItselfAndHandItBackWhenItCloses() throws Exception {
+        List<Runnable> handlers = new ArrayList<>();
+        CliCancellation cancellation = new CliCancellation(Thread.currentThread(), "webaom process a", onSignal -> {
+            handlers.add(onSignal);
+            return () -> handlers.remove(onSignal);
+        });
+
+        try (AutoCloseable handling = cancellation.handleSignals()) {
+            try (AutoCloseable lifted = cancellation.liftSignals()) {
+                assertTrue(handlers.isEmpty());
+            }
+            assertEquals(1, handlers.size());
+        }
+
+        assertTrue(handlers.isEmpty());
+        assertFalse(cancellation.cancelled());
+    }
+
     private CliCancellation cancellation() {
         CliCancellation cancellation =
                 new CliCancellation(Thread.currentThread(), "webaom hash a.mkv", CliCancellation.NO_SIGNALS);

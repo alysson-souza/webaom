@@ -405,9 +405,27 @@ public final class CliApplication implements AutoCloseable {
             String notStarted)
             throws CliException {
         progress = output.progress();
-        List<Path> files = discover(inputs, output, followLinks);
+        return identifyFiles(
+                discover(inputs, output, followLinks), output, refresh, purpose, false, emitRows, notStarted);
+    }
+
+    /**
+     * Identifies files already discovered, as {@link #identify(List, CliOutput, Refresh, String, boolean, boolean,
+     * String)} does. {@code writesToAniDB} says the run will send MyList writes later, which needs a login even
+     * when every file is a cache hit.
+     */
+    private List<CliFileResult> identifyFiles(
+            List<Path> files,
+            CliOutput output,
+            Refresh refresh,
+            String purpose,
+            boolean writesToAniDB,
+            boolean emitRows,
+            String notStarted)
+            throws CliException {
+        progress = output.progress();
         List<Job> jobs = new ArrayList<>(files.size());
-        boolean needsAniDB = false;
+        boolean needsAniDB = writesToAniDB && !files.isEmpty();
         for (Path file : files) {
             Job job = AppContext.jobs.add(file.toFile());
             jobs.add(job);
@@ -638,6 +656,412 @@ public final class CliApplication implements AutoCloseable {
                 followLinks,
                 false,
                 apply ? "No moves started." : null);
+        planDestinations(results, effectiveRules(overrideRules, includeMoveRules), includeMoveRules, apply);
+
+        boolean collision = planCompanionMoves(results, extensions);
+        collision |= validateDestinations(results);
+        if (collision) {
+            output.notice("Two or more files would end up at the same path"
+                    + (apply ? ", so nothing was applied" : "")
+                    + ". Change the rules so that each file gets its own name, then run again.");
+        }
+        if (!apply || collision) {
+            results.forEach(output::emit);
+            return results;
+        }
+        return applyPlan(results, CliApplication::canApplyMove, null, output);
+    }
+
+    /** How a {@code process} run treats the plan it shows. */
+    public enum ProcessMode {
+        /** Show the plan and change nothing. */
+        PREVIEW,
+        /** Show the plan, then apply it only if the user approves at the prompt. */
+        CONFIRM,
+        /** Apply the plan without asking. */
+        APPLY
+    }
+
+    /**
+     * One action of {@code process}, on or off, and where that setting came from: {@code config}, or the option
+     * that set it. A null source means it follows another action, as move rules follow renaming.
+     */
+    public record Action(boolean on, String source) {}
+
+    /** Everything a {@code process} run was asked to do. {@code rulesFile} is where {@code rules} came from. */
+    public record ProcessSettings(
+            ProcessMode mode,
+            Action mylist,
+            Action rename,
+            Action move,
+            MylistOverrides overrides,
+            RuleDocument rules,
+            Path rulesFile,
+            Refresh refresh,
+            boolean followLinks) {}
+
+    /** Asks whether to apply the plan just shown; false leaves everything unapplied. */
+    @FunctionalInterface
+    public interface Confirmation {
+        boolean confirm(String question) throws CliException;
+    }
+
+    private static final String MATCHED = "matched";
+
+    /**
+     * Does what the desktop app's Start does, in one pass: identify each file, then add it to MyList and rename
+     * and move it by the rules, as {@code settings} turns each action on. The plan is made and checked for every
+     * file first. A preview shows it and stops; {@link ProcessMode#CONFIRM} shows it and applies it only when
+     * {@code confirmation} approves; {@link ProcessMode#APPLY} applies it at once, writing each file's row as it
+     * completes.
+     */
+    public List<CliFileResult> process(
+            List<Path> inputs, ProcessSettings settings, CliOutput output, Confirmation confirmation)
+            throws CliException {
+        progress = output.progress();
+        List<Path> files = discover(inputs, output, settings.followLinks());
+        if (files.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Rules effectiveRules = settings.rename().on()
+                ? effectiveRules(settings.rules(), settings.move().on())
+                : null;
+        // Before the first file is hashed, so that the user sees what is about to happen while it still can be
+        // stopped cheaply.
+        output.notice(processHeader(files.size(), settings));
+
+        ProcessMode mode = settings.mode();
+        List<CliFileResult> results = identifyFiles(
+                files,
+                output,
+                settings.refresh(),
+                "process these files",
+                settings.mylist().on() && mode != ProcessMode.PREVIEW,
+                false,
+                mode == ProcessMode.PREVIEW ? null : "No MyList changes or moves started.");
+        for (CliFileResult result : results) {
+            result.steps = new CliFileResult.Steps();
+            result.steps.identify = canContinueAfterIdentify(result, false)
+                    ? MATCHED
+                    : result.status == CliFileResult.Status.UNKNOWN ? "unknown" : "failed";
+        }
+        boolean collision = false;
+        if (effectiveRules != null) {
+            planDestinations(results, effectiveRules, settings.move().on(), true);
+            collision = planCompanionMoves(results, extensions);
+            collision |= validateDestinations(results);
+        }
+        for (CliFileResult result : results) {
+            planSteps(result, settings);
+        }
+        if (collision) {
+            output.notice("Two or more files would end up at the same path, so nothing was applied. Change the "
+                    + "rules so that each file gets its own name, then run again.");
+            results.forEach(output::emit);
+            return results;
+        }
+
+        Predicate<CliFileResult> applicable =
+                result -> matched(result) && (settings.mylist().on() || canApplyMove(result));
+        List<CliFileResult> toApply = results.stream().filter(applicable).toList();
+        if (mode != ProcessMode.APPLY) {
+            results.forEach(output::emit);
+            String summary = previewSummary(results, settings, mode == ProcessMode.PREVIEW ? "would" : "will");
+            if (summary != null) {
+                output.notice(summary);
+            }
+            if (toApply.isEmpty()) {
+                return results;
+            }
+            if (mode == ProcessMode.PREVIEW) {
+                output.notice("Preview only; nothing was changed. Run again with --apply to apply this plan.");
+                return results;
+            }
+            if (!confirmed(
+                    confirmation,
+                    "Apply this plan to the " + plural(toApply.size(), "file") + " shown? [y/N] ",
+                    results)) {
+                output.notice("Nothing was applied.");
+                return results;
+            }
+            // The rows shown were the plan; each file applied is written again with what happened.
+            output.reopen(toApply);
+        }
+
+        ApplyStep mylistStep = null;
+        if (settings.mylist().on() && !toApply.isEmpty()) {
+            connection();
+            Mylist newEntry = mylistDefaults(settings.overrides());
+            mylistStep = result -> processMylistAdd(result, newEntry, settings.overrides());
+        }
+        applyPlan(results, applicable, mylistStep, output);
+        output.notice("Done: " + appliedCounts(results) + ".");
+        return results;
+    }
+
+    /** Asks {@code confirmation}; Ctrl-C at the prompt stops the run with nothing applied. */
+    private boolean confirmed(Confirmation confirmation, String question, List<CliFileResult> results)
+            throws CliException {
+        try {
+            return confirmation.confirm(question);
+        } catch (CliPrompt.Cancelled cancelled) {
+            cancellation.acknowledge();
+            throw CliException.stopped(
+                    CliException.cancelled("Cancelled; nothing was applied.", cancelled.exitCode()), results, 0);
+        }
+    }
+
+    private static boolean matched(CliFileResult result) {
+        return result.steps != null && MATCHED.equals(result.steps.identify);
+    }
+
+    /** Fills in what the plan will do to an identified file at each step that is on. */
+    private static void planSteps(CliFileResult result, ProcessSettings settings) {
+        if (!matched(result)) {
+            return;
+        }
+        if (settings.mylist().on()) {
+            // From the last time WebAOM saw the file, which can be out of date; the action says what happens
+            // either way.
+            String fields = settings.overrides().describe();
+            if (fields != null) {
+                result.steps.mylist = "add if absent; otherwise set " + fields;
+            } else {
+                result.steps.mylist = result.job.mylistId > 0 ? "already listed (kept)" : "add if absent";
+            }
+        }
+        if (settings.rename().on()) {
+            result.steps.rename = switch (result.status) {
+                case RENAME_PLANNED -> "rename";
+                case MOVE_PLANNED -> "move";
+                case UNCHANGED -> "unchanged";
+                case SKIPPED -> "skipped";
+                default -> "failed";
+            };
+        }
+    }
+
+    /** The MyList step of {@code process}: make sure the file is listed, recording what AniDB did. */
+    private void processMylistAdd(CliFileResult result, Mylist newEntry, MylistOverrides overrides)
+            throws IOException, AniDBException {
+        AniDBFileClient.MylistAddOutcome.Result outcome = sendMylistAdd(result, newEntry, overrides);
+        switch (outcome) {
+            case CREATED -> result.steps.mylist = "added";
+            case EDITED -> result.steps.mylist = "edited";
+            case KEPT -> result.steps.mylist = "kept";
+            default -> {
+                result.steps.mylist = "failed";
+                result.status = CliFileResult.Status.FAILED;
+                result.message = valueOr(connection.getLastError(), "Already in MyList; entry could not be updated.");
+            }
+        }
+        if (result.status == CliFileResult.Status.IDENTIFIED) {
+            result.status = outcome == AniDBFileClient.MylistAddOutcome.Result.KEPT
+                    ? CliFileResult.Status.MYLIST_PRESENT
+                    : CliFileResult.Status.MYLIST_ADDED;
+        }
+        recordPersistenceResult(result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
+    }
+
+    /**
+     * The line that opens a {@code process} run, naming each action and where its setting came from:
+     * {@code Preview with confirmation | 12 files | MyList on (config) | rename: default template (config) | move:
+     * none}.
+     */
+    String processHeader(int fileCount, ProcessSettings settings) {
+        Rules named = effectiveRules(settings.rules(), true);
+        List<String> parts = new ArrayList<>();
+        parts.add(
+                switch (settings.mode()) {
+                    case PREVIEW -> "Preview only";
+                    case CONFIRM -> "Preview with confirmation";
+                    case APPLY -> "Applying";
+                });
+        parts.add(plural(fileCount, "file"));
+        parts.add("MyList " + onOff(settings.mylist()) + sourceOf(settings.mylist()));
+        Action rename = settings.rename();
+        parts.add("rename: "
+                + (rename.on() ? rulesLabel(named.getRenameRules(), settings.rulesFile(), true) : "off")
+                + sourceOf(rename));
+        Action move = settings.move();
+        if (!rename.on()) {
+            parts.add("move: off");
+        } else {
+            parts.add("move: "
+                    + (move.on() ? rulesLabel(named.getMoveRules(), settings.rulesFile(), false) : "off")
+                    + sourceOf(move));
+        }
+        if (settings.followLinks()) {
+            parts.add("following symlinks");
+        }
+        return String.join(" | ", parts);
+    }
+
+    private static String onOff(Action action) {
+        return action.on() ? "on" : "off";
+    }
+
+    private static String sourceOf(Action action) {
+        return action.source() == null ? "" : " (" + action.source() + ")";
+    }
+
+    /**
+     * Names a rules script without making the user read it: {@code default template}, {@code none} when it has no
+     * active line, {@code custom (5 lines)}, or the file's name for rules from {@code --rules}.
+     */
+    static String rulesLabel(String script, Path rulesFile, boolean renameRules) {
+        if (renameRules && rulesFile == null && sameScript(script, new Rules().getRenameRules())) {
+            return "default template";
+        }
+        int lines = activeLines(script);
+        if (lines == 0) {
+            return "none";
+        }
+        String count = plural(lines, "line");
+        return rulesFile == null ? "custom (" + count + ")" : rulesFile.getFileName() + " (" + count + ")";
+    }
+
+    private static boolean sameScript(String script, String other) {
+        return script != null
+                && script.strip().lines().toList().equals(other.strip().lines().toList());
+    }
+
+    /** The lines of a rules script the engine acts on: neither blank nor a comment. */
+    private static int activeLines(String script) {
+        if (script == null) {
+            return 0;
+        }
+        return (int) script.lines()
+                .map(String::strip)
+                .filter(line -> !line.isEmpty() && !line.startsWith("#") && !line.startsWith("//"))
+                .count();
+    }
+
+    /**
+     * What the plan shown will do, counting a file that changes both name and directory once:
+     * {@code 12 files will move to /library/Anime; 9 will also change name. Up to 12 MyList adds.} Null when the
+     * plan does nothing to any file.
+     */
+    static String previewSummary(List<CliFileResult> results, ProcessSettings settings, String will) {
+        List<String> sentences = new ArrayList<>();
+        if (settings.rename().on()) {
+            List<CliFileResult> moving = new ArrayList<>();
+            int renamedInPlace = 0;
+            int staying = 0;
+            for (CliFileResult result : results) {
+                if (canApplyMove(result) && result.status == CliFileResult.Status.MOVE_PLANNED) {
+                    moving.add(result);
+                } else if (canApplyMove(result)) {
+                    renamedInPlace++;
+                } else if (matched(result) && result.status == CliFileResult.Status.UNCHANGED) {
+                    staying++;
+                }
+            }
+            if (!moving.isEmpty()) {
+                Set<Path> folders = new java.util.LinkedHashSet<>();
+                int alsoRenamed = 0;
+                for (CliFileResult result : moving) {
+                    folders.add(result.target.getParent());
+                    if (!result.source
+                            .getFileName()
+                            .toString()
+                            .equals(result.target.getFileName().toString())) {
+                        alsoRenamed++;
+                    }
+                }
+                String where =
+                        folders.size() == 1 ? "to " + folders.iterator().next() : "into " + folders.size() + " folders";
+                sentences.add(plural(moving.size(), "file") + " " + will + " move " + where
+                        + (alsoRenamed == 0 ? "" : "; " + alsoRenamed + " " + will + " also change name") + ".");
+            }
+            if (renamedInPlace > 0) {
+                sentences.add(plural(renamedInPlace, "file") + " " + will + " be renamed in place.");
+            }
+            if (moving.isEmpty() && renamedInPlace == 0 && staying > 0) {
+                Set<Path> folders = new java.util.LinkedHashSet<>();
+                results.stream()
+                        .filter(result -> result.status == CliFileResult.Status.UNCHANGED)
+                        .forEach(result ->
+                                folders.add(result.source.toAbsolutePath().getParent()));
+                sentences.add(plural(staying, "file") + " would stay "
+                        + (folders.size() == 1 ? "in " + folders.iterator().next() : "in their folders") + ".");
+            }
+        }
+        if (settings.mylist().on()) {
+            long adds = results.stream()
+                    .filter(result -> result.steps != null
+                            && result.steps.mylist != null
+                            && result.steps.mylist.startsWith("add if absent"))
+                    .count();
+            long kept = results.stream()
+                    .filter(result -> result.steps != null && "already listed (kept)".equals(result.steps.mylist))
+                    .count();
+            if (adds > 0) {
+                sentences.add("Up to " + adds + " MyList add" + (adds == 1 ? "." : "s."));
+            }
+            if (kept > 0) {
+                sentences.add(kept + " already listed.");
+            }
+        }
+        return sentences.isEmpty() ? null : String.join(" ", sentences);
+    }
+
+    /**
+     * What applying actually did, counted per step: {@code 3 added to MyList, 8 already listed (kept), 9 moved,
+     * 1 failed}. A file counts once at each step it reached.
+     */
+    static String appliedCounts(List<CliFileResult> results) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (String label : List.of(
+                "added to MyList",
+                "MyList entries edited",
+                "already listed (kept)",
+                "moved",
+                "renamed",
+                "skipped",
+                "failed",
+                "with an unknown outcome")) {
+            counts.put(label, 0);
+        }
+        for (CliFileResult result : results) {
+            CliFileResult.Steps steps = result.steps;
+            if (steps != null && steps.mylist != null) {
+                switch (steps.mylist) {
+                    case "added" -> counts.merge("added to MyList", 1, Integer::sum);
+                    case "edited" -> counts.merge("MyList entries edited", 1, Integer::sum);
+                    case "kept" -> counts.merge("already listed (kept)", 1, Integer::sum);
+                    default -> {
+                        // Planned, failed or skipped: counted below by the file's status.
+                    }
+                }
+            }
+            if (steps != null && "moved".equals(steps.rename)) {
+                counts.merge("moved", 1, Integer::sum);
+            } else if (steps != null && "renamed".equals(steps.rename)) {
+                counts.merge("renamed", 1, Integer::sum);
+            }
+            if (result.status == CliFileResult.Status.OUTCOME_UNKNOWN) {
+                counts.merge("with an unknown outcome", 1, Integer::sum);
+            } else if (result.status == CliFileResult.Status.SKIPPED) {
+                counts.merge("skipped", 1, Integer::sum);
+            } else if (result.failed()) {
+                counts.merge("failed", 1, Integer::sum);
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        counts.forEach((label, count) -> {
+            if (count > 0) {
+                parts.add(count + " " + (count == 1 ? label.replace("entries", "entry") : label));
+            }
+        });
+        return parts.isEmpty() ? "nothing was changed" : String.join(", ", parts);
+    }
+
+    /**
+     * The rules a run applies: the saved ones, or those of {@code overrideRules}, with the move rules left out
+     * unless {@code includeMoveRules}.
+     */
+    Rules effectiveRules(RuleDocument overrideRules, boolean includeMoveRules) {
         Rules effectiveRules = new Rules();
         if (options.getString(Options.STR_RENAME_RULES) != null || options.getString(Options.STR_MOVE_RULES) != null) {
             effectiveRules.loadFromOptions(options);
@@ -652,7 +1076,16 @@ public final class CliApplication implements AutoCloseable {
         if (!includeMoveRules) {
             effectiveRules.setMoveRules("# Move rules disabled by CLI");
         }
+        return effectiveRules;
+    }
 
+    /**
+     * Works out each identified file's destination under {@code effectiveRules}. Each becomes planned, unchanged,
+     * skipped or failed; a directory change fails unless {@code includeMoveRules}. A preview marks the planned
+     * ones "Preview only." unless {@code apply}.
+     */
+    private static void planDestinations(
+            List<CliFileResult> results, Rules effectiveRules, boolean includeMoveRules, boolean apply) {
         for (CliFileResult result : results) {
             if (!canContinueAfterIdentify(result, false)) {
                 continue;
@@ -692,19 +1125,6 @@ public final class CliApplication implements AutoCloseable {
                 result.message = usefulMessage(exception);
             }
         }
-
-        boolean collision = planCompanionMoves(results, extensions);
-        collision |= validateDestinations(results);
-        if (collision) {
-            output.notice("Two or more files would end up at the same path"
-                    + (apply ? ", so nothing was applied" : "")
-                    + ". Change the rules so that each file gets its own name, then run again.");
-        }
-        if (!apply || collision) {
-            results.forEach(output::emit);
-            return results;
-        }
-        return applyPlan(results, CliApplication::canApplyMove, null, output);
     }
 
     /**
@@ -995,6 +1415,10 @@ public final class CliApplication implements AutoCloseable {
                 // Nothing has been sent to AniDB or moved for this file yet.
                 result.status = CliFileResult.Status.SKIPPED;
                 result.message = stale;
+                if (result.steps != null) {
+                    result.steps.mylist = result.steps.mylist == null ? null : "skipped";
+                    result.steps.rename = moves ? "skipped" : result.steps.rename;
+                }
                 batch.finish(result, output);
                 continue;
             }
@@ -1002,6 +1426,10 @@ public final class CliApplication implements AutoCloseable {
                 progress.waitingForAniDB(nextPermittedRequest());
                 applyMylistStep(mylistStep, result, index, batch);
                 if (result.failed()) {
+                    // A file whose MyList step failed stays where it is, for the next run to pick up.
+                    if (moves && result.steps != null) {
+                        result.steps.rename = "not started";
+                    }
                     batch.finish(result, output);
                     continue;
                 }
@@ -1014,6 +1442,9 @@ public final class CliApplication implements AutoCloseable {
                         throw batch.cancelled(index);
                     }
                     result.message = "Stopped before the move.";
+                    if (result.steps != null) {
+                        result.steps.rename = "not started";
+                    }
                     batch.applied.add(result);
                     throw batch.cancelled(index + 1);
                 }
@@ -1040,11 +1471,17 @@ public final class CliApplication implements AutoCloseable {
                 result.status = CliFileResult.Status.OUTCOME_UNKNOWN;
                 result.message = "WebAOM stopped before AniDB replied, so this MyList change may or may not have "
                         + "been applied. The next run looks the file up before writing again.";
+                if (result.steps != null) {
+                    result.steps.mylist = "outcome unknown";
+                }
                 batch.applied.add(result);
                 throw batch.cancelled(index + 1);
             }
             result.status = CliFileResult.Status.FAILED;
             result.message = usefulMessage(exception);
+            if (result.steps != null) {
+                result.steps.mylist = "failed";
+            }
             if (exception instanceof AniDBException anidb) {
                 // Same flood rule as identification: after a ban or a lost connection, every further write would
                 // only extend the ban or sit through its own retries.
@@ -1088,6 +1525,9 @@ public final class CliApplication implements AutoCloseable {
 
         /** Where the run stopped, with the real totals of what it did. */
         private String where() {
+            if (applied.stream().anyMatch(result -> result.steps != null)) {
+                return "Stopped after " + applied.size() + "/" + total + " files: " + appliedCounts(applied) + ".";
+            }
             Map<String, Integer> counts = new LinkedHashMap<>();
             for (CliFileResult.Status status : List.of(
                     CliFileResult.Status.MYLIST_ADDED,
@@ -1158,6 +1598,9 @@ public final class CliApplication implements AutoCloseable {
             result.applied = true;
             result.status = moved ? CliFileResult.Status.MOVED : CliFileResult.Status.RENAMED;
             result.message = null;
+            if (result.steps != null) {
+                result.steps.rename = moved ? "moved" : "renamed";
+            }
             updateJobPathAfterMove(result.job, result.target);
             recordPersistenceResult(
                     result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
@@ -1168,6 +1611,9 @@ public final class CliApplication implements AutoCloseable {
         } catch (Exception exception) {
             result.status = CliFileResult.Status.FAILED;
             result.message = usefulMessage(exception);
+        }
+        if (result.status == CliFileResult.Status.FAILED && result.steps != null) {
+            result.steps.rename = "failed";
         }
         return true;
     }
@@ -1439,13 +1885,7 @@ public final class CliApplication implements AutoCloseable {
             throws IOException, AniDBException {
         switch (action) {
             case ADD -> {
-                AniDBFileClient.MylistAddOutcome outcome =
-                        connection.addToMylist(result.job, newEntry, overrides.edit());
-                if (!outcome.succeeded()) {
-                    throw new IOException(connection.getLastError());
-                }
-                result.job.mylistId = outcome.listEntryId();
-                switch (outcome.result()) {
+                switch (sendMylistAdd(result, newEntry, overrides)) {
                     case CREATED -> result.status = CliFileResult.Status.MYLIST_ADDED;
                     case EDITED -> {
                         result.status = CliFileResult.Status.MYLIST_ADDED;
@@ -1483,6 +1923,21 @@ public final class CliApplication implements AutoCloseable {
             }
             case STATUS -> throw new IllegalArgumentException("mylist status changes nothing");
         }
+    }
+
+    /**
+     * Sends the MyList add for one identified file and returns what AniDB did with it. A new entry is
+     * {@code newEntry}; an existing one changes only in the fields {@code overrides} gives. A failed request
+     * throws.
+     */
+    private AniDBFileClient.MylistAddOutcome.Result sendMylistAdd(
+            CliFileResult result, Mylist newEntry, MylistOverrides overrides) throws IOException, AniDBException {
+        AniDBFileClient.MylistAddOutcome outcome = connection.addToMylist(result.job, newEntry, overrides.edit());
+        if (!outcome.succeeded()) {
+            throw new IOException(connection.getLastError());
+        }
+        result.job.mylistId = outcome.listEntryId();
+        return outcome.result();
     }
 
     /**
@@ -1552,6 +2007,27 @@ public final class CliApplication implements AutoCloseable {
     public record MylistOverrides(Boolean watched, Integer state, String source, String storage, String other) {
         public static MylistOverrides none() {
             return new MylistOverrides(null, null, null, null, null);
+        }
+
+        /** The fields given, as a preview names them ({@code watched, storage}), or null when none was. */
+        String describe() {
+            List<String> fields = new ArrayList<>();
+            if (state != null) {
+                fields.add("state");
+            }
+            if (watched != null) {
+                fields.add(watched ? "watched" : "unwatched");
+            }
+            if (source != null) {
+                fields.add("source");
+            }
+            if (storage != null) {
+                fields.add("storage");
+            }
+            if (other != null) {
+                fields.add("other");
+            }
+            return fields.isEmpty() ? null : String.join(", ", fields);
         }
 
         /** The change to make to an existing entry: exactly the fields given, nothing from the config. */

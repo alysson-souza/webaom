@@ -57,6 +57,7 @@ import picocli.CommandLine.Spec;
         mixinStandardHelpOptions = true,
         versionProvider = Cli.VersionProvider.class,
         subcommands = {
+            Cli.ProcessCommand.class,
             Cli.IdentifyCommand.class,
             Cli.RenameCommand.class,
             Cli.HashCommand.class,
@@ -114,7 +115,7 @@ public final class Cli implements Callable<Integer> {
     private BooleanSupplier stderrTerminal = () -> false;
     private CliCancellation.SignalHandling signalHandling = CliCancellation.NO_SIGNALS;
     private List<String> arguments = List.of();
-    private CliPrompt.Factory promptFactory = CliPrompt::open;
+    private CliPrompt.Factory promptFactory = CliPrompt.SYSTEM;
     private InputStream standardInput = System.in;
 
     @Override
@@ -132,7 +133,7 @@ public final class Cli implements Callable<Integer> {
                 standardOutput(System.out),
                 new PrintWriter(new OutputStreamWriter(System.err, StandardCharsets.UTF_8), true),
                 terminalInteractive(),
-                CliPrompt::open,
+                CliPrompt.SYSTEM,
                 System.in,
                 CliTerminal::stderrIsTerminal,
                 CliCancellation.INTERRUPT_SIGNAL,
@@ -140,11 +141,11 @@ public final class Cli implements Callable<Integer> {
     }
 
     static int execute(PrintWriter out, PrintWriter err, String... args) {
-        return execute(out, err, false, CliPrompt::open, args);
+        return execute(out, err, false, CliPrompt.SYSTEM, args);
     }
 
     static int execute(PrintWriter out, PrintWriter err, boolean interactive, String... args) {
-        return execute(out, err, interactive, CliPrompt::open, args);
+        return execute(out, err, interactive, CliPrompt.SYSTEM, args);
     }
 
     /**
@@ -162,7 +163,26 @@ public final class Cli implements Callable<Integer> {
     }
 
     static int execute(PrintWriter out, PrintWriter err, InputStream standardInput, String... args) {
-        return execute(out, err, false, CliPrompt::open, standardInput, () -> false, CliCancellation.NO_SIGNALS, args);
+        return execute(out, err, false, CliPrompt.SYSTEM, standardInput, () -> false, CliCancellation.NO_SIGNALS, args);
+    }
+
+    /** Runs as if stdin and stdout were a terminal when {@code interactive}, and stderr when {@code stderrTerminal}. */
+    static int execute(
+            PrintWriter out,
+            PrintWriter err,
+            boolean interactive,
+            boolean stderrTerminal,
+            CliPrompt.Factory promptFactory,
+            String... args) {
+        return execute(
+                out,
+                err,
+                interactive,
+                promptFactory,
+                System.in,
+                () -> stderrTerminal,
+                CliCancellation.NO_SIGNALS,
+                args);
     }
 
     static int execute(
@@ -330,6 +350,37 @@ public final class Cli implements Callable<Integer> {
         } catch (IOException exception) {
             throw new CliException(
                     "Can't read " + file + ": " + usefulMessage(exception), CliExitCode.USAGE, exception);
+        }
+    }
+
+    /**
+     * Whether a command may stop to ask before applying: stdin, stdout and stderr are all a terminal and the
+     * results are a table. With stderr redirected the question would go to the log and the user would see only a
+     * silent wait; with JSON the output is for a program.
+     */
+    private boolean canAsk(CliOutput output) {
+        return interactive && stderrTerminal.getAsBoolean() && output.isTable();
+    }
+
+    /**
+     * Asks a yes/no question on stderr; only y or yes approves. Enter and end of input decline. Ctrl-C cancels,
+     * read by the prompt itself while it is open rather than by the run's own Ctrl-C handling.
+     */
+    private boolean confirm(String question, CliCancellation cancellation) throws CliException {
+        try (CliCancellation.Handle lifted = cancellation.liftSignals();
+                CliInput input = promptFactory.openOnStderr(style())) {
+            String answer = input.readLine(question);
+            String normalized = answer == null ? "" : answer.trim();
+            return normalized.equalsIgnoreCase("y") || normalized.equalsIgnoreCase("yes");
+        } catch (CliPrompt.Cancelled cancelled) {
+            if (cancelled.exitCode() == CliExitCode.CANCELLED) {
+                throw cancelled;
+            }
+            return false;
+        } catch (CliException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw new CliException("Could not read the answer: " + usefulMessage(exception), CliExitCode.FAILED);
         }
     }
 
@@ -540,6 +591,145 @@ public final class Cli implements Callable<Integer> {
     }
 
     @Command(
+            name = "process",
+            description = "Do what the desktop app's Start does: identify each file, add it to MyList, and rename "
+                    + "and move it by the rules, each as the configuration says unless an option says otherwise. "
+                    + "The plan is shown first. On a terminal you are asked before it is applied; anywhere else "
+                    + "only --apply applies it.",
+            mixinStandardHelpOptions = true)
+    static final class ProcessCommand extends FileCommand {
+        @Option(names = "--apply", description = "Apply the plan without asking.")
+        private boolean apply;
+
+        @Option(names = "--dry-run", description = "Show the plan and stop, without asking, even on a terminal.")
+        private boolean dryRun;
+
+        @Option(
+                names = "--mylist",
+                negatable = true,
+                description = "Make sure each file is in MyList, or --no-mylist to leave MyList alone (default: "
+                        + "the configuration's \"add to MyList\"). An entry you already have is kept as it is "
+                        + "unless field options are given.")
+        private Boolean mylist;
+
+        @Option(
+                names = "--rename",
+                negatable = true,
+                description = "Rename the files by the rules, or --no-rename to leave every file where it is "
+                        + "(default: the configuration's \"auto rename\").")
+        private Boolean rename;
+
+        @Option(
+                names = "--move",
+                negatable = true,
+                description = "Apply the move rules too, or --no-move to keep files in their folders (default: on "
+                        + "whenever files are renamed, as Start does; rename needs --move for that).")
+        private Boolean move;
+
+        @Mixin
+        private MylistFieldOptions fields;
+
+        @Mixin
+        private RulesFileOption rulesOption;
+
+        @Mixin
+        private RefreshOption refreshOption;
+
+        @Mixin
+        private FollowLinksOption followLinksOption;
+
+        @Override
+        public Integer call() throws Exception {
+            rejectContradictions();
+            Cli root = root();
+            CliOutput output = root.output(spec);
+            RuleDocument rules = rulesOption.read();
+            List<Path> paths = paths(output);
+            try (CliApplication application = root.open(true)) {
+                Options options = application.options();
+                CliApplication.Action mylistAction =
+                        action(mylist, "mylist", options.getBoolean(Options.BOOL_ADD_FILE));
+                CliApplication.Action renameAction =
+                        action(rename, "rename", options.getBoolean(Options.BOOL_AUTO_RENAME));
+                CliApplication.Action moveAction =
+                        move == null ? new CliApplication.Action(renameAction.on(), null) : action(move, "move", false);
+                rejectWhatTheConfigTurnsOff(mylistAction, renameAction);
+                CliApplication.ProcessMode mode = apply
+                        ? CliApplication.ProcessMode.APPLY
+                        : !dryRun && root.canAsk(output)
+                                ? CliApplication.ProcessMode.CONFIRM
+                                : CliApplication.ProcessMode.PREVIEW;
+                CliApplication.ProcessSettings settings = new CliApplication.ProcessSettings(
+                        mode,
+                        mylistAction,
+                        renameAction,
+                        moveAction,
+                        fields.overrides(),
+                        rules,
+                        rulesOption.file,
+                        refreshOption.refresh(),
+                        followLinksOption.followLinks);
+                CliCancellation cancellation = root.cancellation(application);
+                List<CliFileResult> results = runFiles(
+                        output,
+                        CliOutput.ResultView.PROCESS,
+                        cancellation,
+                        () -> application.process(
+                                paths, settings, output, question -> root.confirm(question, cancellation)));
+                return resultCode(results);
+            }
+        }
+
+        /** An action set by its option, or by the configuration when the option wasn't given. */
+        private static CliApplication.Action action(Boolean option, String name, boolean configured) {
+            if (option == null) {
+                return new CliApplication.Action(configured, "config");
+            }
+            return new CliApplication.Action(option, option ? "--" + name : "--no-" + name);
+        }
+
+        /** Options that contradict each other are usage errors, found before any file is read. */
+        private void rejectContradictions() {
+            if (apply && dryRun) {
+                throw usage("--apply and --dry-run contradict each other: choose one.");
+            }
+            if (Boolean.FALSE.equals(rename) && Boolean.TRUE.equals(move)) {
+                throw usage("--no-rename and --move contradict each other: move rules apply only to files that "
+                        + "are renamed.");
+            }
+            if (Boolean.FALSE.equals(rename) && rulesOption.file != null) {
+                throw usage("--no-rename and --rules contradict each other: the rules are used only to rename.");
+            }
+            String field = fields.firstGiven();
+            if (Boolean.FALSE.equals(mylist) && field != null) {
+                throw usage("--no-mylist and " + field + " contradict each other: " + field + " sets a MyList field.");
+            }
+        }
+
+        /** An option for an action the configuration turns off, and no option turns on, is a usage error too. */
+        private void rejectWhatTheConfigTurnsOff(
+                CliApplication.Action mylistAction, CliApplication.Action renameAction) {
+            if (!renameAction.on() && Boolean.TRUE.equals(move)) {
+                throw usage("--move needs renaming, which the configuration turns off (\"auto rename\"). Add "
+                        + "--rename to rename and move the files.");
+            }
+            if (!renameAction.on() && rulesOption.file != null) {
+                throw usage("--rules needs renaming, which the configuration turns off (\"auto rename\"). Add "
+                        + "--rename to rename the files.");
+            }
+            String field = fields.firstGiven();
+            if (!mylistAction.on() && field != null) {
+                throw usage(field + " needs MyList, which the configuration turns off (\"add to MyList\"). Add "
+                        + "--mylist to add the files.");
+            }
+        }
+
+        private CommandLine.ParameterException usage(String message) {
+            return new CommandLine.ParameterException(spec.commandLine(), message);
+        }
+    }
+
+    @Command(
             name = "identify",
             description = "Hash each file and look it up on AniDB, storing what it reports.",
             mixinStandardHelpOptions = true)
@@ -572,7 +762,10 @@ public final class Cli implements Callable<Integer> {
         @Option(names = "--apply", description = "Perform the renames and moves shown in the preview.")
         private boolean apply;
 
-        @Option(names = "--move", description = "Include the move rules, so --apply relocates the files as well.")
+        @Option(
+                names = "--move",
+                description = "Include the move rules, so --apply relocates the files as well. Unlike process, "
+                        + "rename leaves the move rules out unless this is given.")
         private boolean move;
 
         @Mixin
@@ -764,6 +957,23 @@ public final class Cli implements Callable<Integer> {
 
         MylistOverrides overrides() {
             return new MylistOverrides(watched, state == null ? null : state.apiValue, source, storage, other);
+        }
+
+        /** The first field option given, as typed, or null when none was. */
+        String firstGiven() {
+            if (watched != null) {
+                return watched ? "--watched" : "--no-watched";
+            }
+            if (state != null) {
+                return "--state";
+            }
+            if (source != null) {
+                return "--source";
+            }
+            if (storage != null) {
+                return "--storage";
+            }
+            return other != null ? "--other" : null;
         }
     }
 
