@@ -352,6 +352,20 @@ class CliApplicationBatchTest {
         verify(client, never()).addToMylist(any(Job.class), any(), any());
     }
 
+    @Test
+    void aCtrlCAfterTheLastFileLeavesNoInterruptToCutTheLogoutShort() throws Exception {
+        CliCancellation cancellation = cancellation("webaom hash a.mkv");
+        CliOutput output = output(CliOutput.Format.JSONL);
+
+        Cli.runFiles(output, CliOutput.ResultView.STANDARD, cancellation, () -> {
+            cancellation.signal();
+            return List.of();
+        });
+
+        assertFalse(Thread.currentThread().isInterrupted());
+        assertTrue(err.toString().contains("Stopping…"), err.toString());
+    }
+
     private CliCancellation cancellation(String rerun) {
         return new CliCancellation(Thread.currentThread(), rerun, CliCancellation.NO_SIGNALS);
     }

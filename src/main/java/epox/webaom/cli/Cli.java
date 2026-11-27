@@ -352,6 +352,9 @@ public final class Cli implements Callable<Integer> {
         cancellation.onSecondSignal(() -> exitNow(output));
         try (CliCancellation.Handle ignored = cancellation.handleSignals()) {
             return runFiles(output, view, run);
+        } finally {
+            // A Ctrl-C after the last file's work leaves its interrupt behind; the logout must not inherit it.
+            cancellation.acknowledge();
         }
     }
 
