@@ -53,6 +53,7 @@ public final class CliOutput {
     private final CliProgress progress;
     private ResultView resultView = ResultView.STANDARD;
     private final List<CliFileResult> bufferedJson = new ArrayList<>();
+    private final List<String> bufferedRecords = new ArrayList<>();
     private final Set<CliFileResult> emitted = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public CliOutput(PrintWriter out, PrintWriter err, Format format, boolean quiet, boolean verbose) {
@@ -204,8 +205,107 @@ public final class CliOutput {
         out.flush();
     }
 
-    public void printCheck(String label, String value, boolean healthy) {
-        out.println(style.label(label + ":") + " " + (healthy ? style.success(value) : style.error(value)));
+    /**
+     * Writes one setting: {@code Label: value} in a table, {@code {"key":..., "value":...}} in JSON. {@code value}
+     * is a {@link java.nio.file.Path}, a {@link Boolean} or text.
+     */
+    public void printSetting(String key, String label, Object value) {
+        emitRecord(
+                () -> {
+                    if (value instanceof java.nio.file.Path path) {
+                        printPath(label, path);
+                    } else {
+                        printValue(label, String.valueOf(value));
+                    }
+                },
+                json -> {
+                    json.string("key", key);
+                    if (value instanceof Boolean bool) {
+                        json.bool("value", bool);
+                    } else {
+                        json.string("value", String.valueOf(value));
+                    }
+                });
+    }
+
+    /** Writes one check: {@code Label: value} in a table, {@code {"check":..., "ok":..., "message":...}} in JSON. */
+    public void printCheck(String key, String label, String value, boolean healthy) {
+        emitRecord(
+                () -> {
+                    out.println(style.label(label + ":") + " " + (healthy ? style.success(value) : style.error(value)));
+                    out.flush();
+                },
+                json -> {
+                    json.string("check", key);
+                    json.bool("ok", healthy);
+                    json.string("message", value);
+                });
+    }
+
+    /** Writes one check whose value is a path, as {@link #printCheck(String, String, String, boolean)} does. */
+    public void printCheck(String key, String label, java.nio.file.Path path) {
+        emitRecord(() -> printPath(label, path), json -> {
+            json.string("check", key);
+            json.bool("ok", true);
+            json.string("message", path.toString());
+        });
+    }
+
+    /**
+     * Writes one section of a rules document as a JSON object. A table shows the whole document as text instead,
+     * through {@link #printText(String)}.
+     */
+    public void printRuleSection(String section, String rules) {
+        emitRecord(() -> {}, json -> {
+            json.string("section", section);
+            json.string("rules", rules);
+        });
+    }
+
+    /**
+     * Writes one problem {@code rules check} found as a JSON object. A table reports problems on stderr instead, as
+     * the error the command fails with. A problem with the document as a whole has no line.
+     */
+    public void printRuleProblem(RuleDocument.Problem problem) {
+        emitRecord(() -> {}, json -> {
+            if (problem.line() > 0) {
+                json.number("line", problem.line());
+                json.number("column", problem.column());
+            }
+            json.string("message", problem.message());
+        });
+    }
+
+    /** Whether data goes to stdout as a table, rather than as JSON or JSONL. */
+    public boolean isTable() {
+        return format == Format.TABLE;
+    }
+
+    /**
+     * Writes one logical result of a command that prints data but no file rows: the table rendering at once, a
+     * JSONL line at once, or an object kept for the JSON array {@link #finishRecords()} writes.
+     */
+    private void emitRecord(Runnable table, Consumer<JsonObject> json) {
+        if (format == Format.TABLE) {
+            table.run();
+            return;
+        }
+        JsonObject object = new JsonObject();
+        json.accept(object);
+        if (format == Format.JSON) {
+            bufferedRecords.add(object.finish());
+        } else {
+            out.println(object.finish());
+            out.flush();
+        }
+    }
+
+    /** Ends a command that printed records: JSON gets its one array, even an empty one. */
+    public void finishRecords() {
+        if (format == Format.JSON) {
+            out.println("[" + String.join(",", bufferedRecords) + "]");
+            bufferedRecords.clear();
+        }
         out.flush();
     }
 

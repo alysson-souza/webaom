@@ -34,11 +34,48 @@ public record RuleDocument(String renameRules, String moveRules) {
         return new RuleDocument(rules.getRenameRules(), rules.getMoveRules());
     }
 
+    /**
+     * One problem {@link #parse(String)} found: a 1-based line and column, or line 0 for a problem with the
+     * document as a whole.
+     */
+    public record Problem(int line, int column, String message) {
+        @Override
+        public String toString() {
+            return line > 0 ? "line " + line + ", column " + column + ": " + message : message;
+        }
+    }
+
+    /** Thrown by {@link #parse(String)} for a document with problems; its message names each one. */
+    public static final class InvalidRulesException extends IllegalArgumentException {
+        private final transient List<Problem> problems;
+
+        InvalidRulesException(List<Problem> problems) {
+            super(String.join(
+                    System.lineSeparator(),
+                    problems.stream().map(Problem::toString).toList()));
+            this.problems = List.copyOf(problems);
+        }
+
+        public List<Problem> problems() {
+            return problems;
+        }
+    }
+
+    /** Every problem in {@code text}, in document order; empty when {@link #parse(String)} would accept it. */
+    public static List<Problem> problems(String text) {
+        try {
+            parse(text);
+            return List.of();
+        } catch (InvalidRulesException exception) {
+            return exception.problems();
+        }
+    }
+
     public static RuleDocument parse(String text) {
         StringBuilder rename = new StringBuilder();
         StringBuilder move = new StringBuilder();
         StringBuilder current = null;
-        List<String> errors = new ArrayList<>();
+        List<Problem> errors = new ArrayList<>();
 
         String[] lines = text.split("\\R", -1);
         for (int index = 0; index < lines.length; index++) {
@@ -53,12 +90,12 @@ public record RuleDocument(String renameRules, String moveRules) {
                 continue;
             }
             if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                errors.add("line " + (index + 1) + ", column 1: unknown section " + trimmed);
+                errors.add(new Problem(index + 1, 1, "unknown section " + trimmed));
                 continue;
             }
             if (current == null) {
                 if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
-                    errors.add("line " + (index + 1) + ", column 1: rule appears before [rename] or [move]");
+                    errors.add(new Problem(index + 1, 1, "rule appears before [rename] or [move]"));
                 }
                 continue;
             }
@@ -66,16 +103,16 @@ public record RuleDocument(String renameRules, String moveRules) {
             validateRuleLine(trimmed, index + 1, errors);
         }
         if (errors.isEmpty() && rename.isEmpty() && move.isEmpty()) {
-            errors.add("document must contain a [rename] or [move] section");
+            errors.add(new Problem(0, 0, "document must contain a [rename] or [move] section"));
         }
         if (!errors.isEmpty()) {
-            throw new IllegalArgumentException(String.join(System.lineSeparator(), errors));
+            throw new InvalidRulesException(errors);
         }
         return new RuleDocument(
                 rename.toString().stripTrailing(), move.toString().stripTrailing());
     }
 
-    private static void validateRuleLine(String line, int number, List<String> errors) {
+    private static void validateRuleLine(String line, int number, List<Problem> errors) {
         if (line.isEmpty() || line.startsWith("#")) {
             return;
         }
@@ -87,7 +124,7 @@ public record RuleDocument(String renameRules, String moveRules) {
             int conditionStart = upper.startsWith("ELSE IF ") ? 8 : 3;
             int doIndex = Rules.indexOfConditionSeparator(upper, conditionStart);
             if (doIndex < 0) {
-                errors.add("line " + number + ", column " + (line.length() + 1) + ": conditional rule is missing DO");
+                errors.add(new Problem(number, line.length() + 1, "conditional rule is missing DO"));
                 return;
             }
             validateCondition(line.substring(conditionStart, doIndex), number, errors);
@@ -115,31 +152,31 @@ public record RuleDocument(String renameRules, String moveRules) {
             validateEmbeddedTruncates(operation, number, errors);
             validateWeight(operation, number, errors);
         } else {
-            errors.add("line " + number + ", column 1: unsupported operation");
+            errors.add(new Problem(number, 1, "unsupported operation"));
         }
     }
 
-    private static void validateAssume(String operation, int number, List<String> errors) {
+    private static void validateAssume(String operation, int number, List<Problem> errors) {
         String value = operation.startsWith("ASSUME SPECIAL ")
                 ? operation.substring("ASSUME SPECIAL ".length())
                 : operation.substring("ASSUME ".length());
         try {
             Integer.parseInt(value);
         } catch (NumberFormatException exception) {
-            errors.add("line " + number + ", column 1: invalid ASSUME value");
+            errors.add(new Problem(number, 1, "invalid ASSUME value"));
         }
     }
 
-    private static void validateTruncate(String operation, int number, List<String> errors) {
+    private static void validateTruncate(String operation, int number, List<Problem> errors) {
         int closeIndex = validateTruncateAt(operation, 0, number, errors);
         String trailing =
                 closeIndex < 0 ? "" : operation.substring(closeIndex + 1).trim();
         if (closeIndex >= 0 && !trailing.isEmpty() && !trailing.startsWith("//")) {
-            errors.add("line " + number + ", column 1: invalid TRUNCATE value");
+            errors.add(new Problem(number, 1, "invalid TRUNCATE value"));
         }
     }
 
-    private static void validateEmbeddedTruncates(String operation, int number, List<String> errors) {
+    private static void validateEmbeddedTruncates(String operation, int number, List<Problem> errors) {
         int markerIndex = operation.indexOf(TRUNCATE_PREFIX);
         while (markerIndex >= 0) {
             int closeIndex = validateTruncateAt(operation, markerIndex, number, errors);
@@ -150,36 +187,36 @@ public record RuleDocument(String renameRules, String moveRules) {
         }
     }
 
-    private static void validateWeight(String operation, int number, List<String> errors) {
+    private static void validateWeight(String operation, int number, List<Problem> errors) {
         try {
             Rules.parseWeightClause(operation);
         } catch (IllegalArgumentException exception) {
-            errors.add("line " + number + ", column 1: invalid WEIGHT value; expected weight:maxLength");
+            errors.add(new Problem(number, 1, "invalid WEIGHT value; expected weight:maxLength"));
         }
     }
 
-    private static int validateTruncateAt(String operation, int markerIndex, int number, List<String> errors) {
+    private static int validateTruncateAt(String operation, int markerIndex, int number, List<Problem> errors) {
         int valueStart = markerIndex + TRUNCATE_PREFIX.length();
         int commaIndex = operation.indexOf(',', valueStart);
         int closeIndex = operation.indexOf('>', valueStart);
         if (commaIndex <= valueStart || closeIndex <= commaIndex) {
-            errors.add("line " + number + ", column 1: invalid TRUNCATE value");
+            errors.add(new Problem(number, 1, "invalid TRUNCATE value"));
             return -1;
         }
         try {
             int maxBytes = Integer.parseInt(operation.substring(valueStart, commaIndex));
             if (maxBytes <= 0 || maxBytes > 10_000) {
-                errors.add("line " + number + ", column 1: invalid TRUNCATE value");
+                errors.add(new Problem(number, 1, "invalid TRUNCATE value"));
                 return -1;
             }
         } catch (NumberFormatException exception) {
-            errors.add("line " + number + ", column 1: invalid TRUNCATE value");
+            errors.add(new Problem(number, 1, "invalid TRUNCATE value"));
             return -1;
         }
         return closeIndex;
     }
 
-    private static void validateCondition(String condition, int number, List<String> errors) {
+    private static void validateCondition(String condition, int number, List<Problem> errors) {
         for (String group : condition.split(";", -1)) {
             String expression = group.trim();
             if (expression.isEmpty()) {
@@ -236,7 +273,7 @@ public record RuleDocument(String renameRules, String moveRules) {
         }
     }
 
-    private static boolean validateConditionValue(char conditionType, String value, int number, List<String> errors) {
+    private static boolean validateConditionValue(char conditionType, String value, int number, List<Problem> errors) {
         if (conditionType == 'U' || conditionType == 'L' || conditionType == 'Z') {
             String[] pair = value.split(":", 2);
             if (pair.length != 2 || pair[0].isBlank() || pair[1].isBlank()) {
@@ -262,7 +299,7 @@ public record RuleDocument(String renameRules, String moveRules) {
         return true;
     }
 
-    private static boolean validateRegex(String regex, int number, List<String> errors) {
+    private static boolean validateRegex(String regex, int number, List<Problem> errors) {
         try {
             Pattern.compile(regex);
             return true;
@@ -285,8 +322,8 @@ public record RuleDocument(String renameRules, String moveRules) {
         return -1;
     }
 
-    private static void addConditionError(int number, List<String> errors, String detail) {
-        errors.add("line " + number + ", column 1: invalid condition: " + detail);
+    private static void addConditionError(int number, List<Problem> errors, String detail) {
+        errors.add(new Problem(number, 1, "invalid condition: " + detail));
     }
 
     public String format() {

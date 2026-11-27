@@ -43,6 +43,7 @@ import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
@@ -279,7 +280,8 @@ public final class Cli implements Callable<Integer> {
     }
 
     private CliOutput output(CommandSpec commandSpec) {
-        Format format = commandSpec.userObject() instanceof FileCommand fileCommand ? fileCommand.format : Format.TABLE;
+        Format format =
+                commandSpec.userObject() instanceof PrintsData command ? command.formatOption().format : Format.TABLE;
         PrintWriter err = commandSpec.commandLine().getErr();
         // Only file commands report progress, so only they ask what stderr is attached to.
         CliProgress progress = quiet || !(commandSpec.userObject() instanceof FileCommand)
@@ -445,17 +447,33 @@ public final class Cli implements Callable<Integer> {
         }
     }
 
-    private abstract static class FileCommand implements Callable<Integer> {
-        @Spec
-        protected CommandSpec spec;
-
+    /** The {@code --format} option of every command that prints data. */
+    static final class FormatOption {
         @Option(
                 names = "--format",
                 paramLabel = "FORMAT",
                 description = "Result format: ${COMPLETION-CANDIDATES} (default: ${DEFAULT-VALUE}). TABLE is "
                         + "aligned for reading, JSON emits one array, JSONL one object per line.",
                 defaultValue = "table")
-        protected Format format;
+        Format format = Format.TABLE;
+    }
+
+    /** A command whose stdout is data, in the format {@code --format} names. */
+    private interface PrintsData {
+        FormatOption formatOption();
+    }
+
+    private abstract static class FileCommand implements Callable<Integer>, PrintsData {
+        @Spec
+        protected CommandSpec spec;
+
+        @Mixin
+        private FormatOption formatOption;
+
+        @Override
+        public FormatOption formatOption() {
+            return formatOption;
+        }
 
         @Parameters(
                 arity = "1..*",
@@ -742,17 +760,36 @@ public final class Cli implements Callable<Integer> {
         }
     }
 
+    /** A command that prints data other than file results: one record per logical result in JSON. */
+    private abstract static class DataCommand extends SimpleCommand implements PrintsData {
+        @Mixin
+        private FormatOption formatOption;
+
+        @Override
+        public FormatOption formatOption() {
+            return formatOption;
+        }
+    }
+
     @Command(
             name = "show",
-            description = "Print the active rules, in the format 'rules edit' and 'rename --rules' expect.",
+            description = "Print the active rules, in the format 'rules edit' and 'rename --rules' expect. JSON "
+                    + "gives one object per section.",
             mixinStandardHelpOptions = true)
-    static final class RulesShowCommand extends SimpleCommand {
+    static final class RulesShowCommand extends DataCommand {
         @Override
         public Integer call() throws Exception {
             Cli root = root();
+            CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
-                root.output(spec)
-                        .printText(RuleDocument.fromRules(application.rules()).format());
+                RuleDocument rules = RuleDocument.fromRules(application.rules());
+                if (output.isTable()) {
+                    output.printText(rules.format());
+                } else {
+                    output.printRuleSection("rename", rules.renameRules());
+                    output.printRuleSection("move", rules.moveRules());
+                    output.finishRecords();
+                }
                 return 0;
             }
         }
@@ -760,9 +797,10 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "check",
-            description = "Validate a rules file, or the active rules, naming every bad line.",
+            description = "Validate a rules file, or the active rules, naming every bad line. JSON gives one "
+                    + "object per problem.",
             mixinStandardHelpOptions = true)
-    static final class RulesCheckCommand extends SimpleCommand {
+    static final class RulesCheckCommand extends DataCommand {
         @Parameters(
                 arity = "0..1",
                 paramLabel = "FILE",
@@ -773,15 +811,28 @@ public final class Cli implements Callable<Integer> {
         public Integer call() throws Exception {
             Cli root = root();
             CliOutput output = root.output(spec);
+            String text;
             if (rulesFile != null) {
-                RuleDocument.parse(readFile(rulesFile));
+                text = readFile(rulesFile);
             } else {
                 try (CliApplication application = root.open(false)) {
-                    RuleDocument.parse(
-                            RuleDocument.fromRules(application.rules()).format());
+                    text = RuleDocument.fromRules(application.rules()).format();
                 }
             }
-            output.printSuccess("Rules are valid.");
+            if (output.isTable()) {
+                RuleDocument.parse(text);
+                output.printSuccess("Rules are valid.");
+                return 0;
+            }
+            List<RuleDocument.Problem> problems = RuleDocument.problems(text);
+            problems.forEach(output::printRuleProblem);
+            output.finishRecords();
+            if (!problems.isEmpty()) {
+                throw new CliException(
+                        "Rules are invalid: " + problems.size() + (problems.size() == 1 ? " problem." : " problems."),
+                        CliExitCode.FAILED);
+            }
+            output.notice("Rules are valid.");
             return 0;
         }
     }
@@ -984,26 +1035,25 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "show",
-            description = "Print the effective settings; no credentials are shown.",
+            description =
+                    "Print the effective settings; no credentials are shown. JSON gives one object per " + "setting.",
             mixinStandardHelpOptions = true)
-    static final class ConfigShowCommand extends SimpleCommand {
+    static final class ConfigShowCommand extends DataCommand {
         @Override
         public Integer call() throws Exception {
             Cli root = root();
             try (CliApplication application = root.open(false)) {
                 Options options = application.options();
                 CliOutput output = root.output(spec);
-                output.printPath("Configuration", Path.of(options.getFilePath()));
-                output.printValue("AniDB host", valueOr(options.getString(Options.STR_HOST_URL), "api.anidb.net"));
-                output.printValue("Automatic GUI rename", String.valueOf(options.getBoolean(Options.BOOL_AUTO_RENAME)));
-                output.printValue(
-                        "Automatic GUI MyList add", String.valueOf(options.getBoolean(Options.BOOL_ADD_FILE)));
-                Path databasePath = databasePath(options);
-                if (databasePath == null) {
-                    output.printValue("Database", databaseLocation(options));
-                } else {
-                    output.printPath("Database", databasePath);
-                }
+                output.printSetting("configuration", "Configuration", Path.of(options.getFilePath()));
+                output.printSetting(
+                        "anidb.host", "AniDB host", valueOr(options.getString(Options.STR_HOST_URL), "api.anidb.net"));
+                output.printSetting(
+                        "rename.auto", "Automatic GUI rename", options.getBoolean(Options.BOOL_AUTO_RENAME));
+                output.printSetting(
+                        "mylist.add", "Automatic GUI MyList add", options.getBoolean(Options.BOOL_ADD_FILE));
+                printDatabase(output, options);
+                output.finishRecords();
                 return 0;
             }
         }
@@ -1013,23 +1063,25 @@ public final class Cli implements Callable<Integer> {
             name = "path",
             description = "Print the configuration file and database in use.",
             mixinStandardHelpOptions = true)
-    static final class ConfigPathCommand extends SimpleCommand {
+    static final class ConfigPathCommand extends DataCommand {
         @Override
         public Integer call() throws Exception {
             Cli root = root();
             try (CliApplication application = root.open(false)) {
                 Options options = application.options();
                 CliOutput output = root.output(spec);
-                output.printPath("Configuration", Path.of(options.getFilePath()));
-                Path databasePath = databasePath(options);
-                if (databasePath == null) {
-                    output.printValue("Database", databaseLocation(options));
-                } else {
-                    output.printPath("Database", databasePath);
-                }
+                output.printSetting("configuration", "Configuration", Path.of(options.getFilePath()));
+                printDatabase(output, options);
+                output.finishRecords();
                 return 0;
             }
         }
+    }
+
+    /** The database in use: its file for the embedded one, the redacted URL otherwise. */
+    private static void printDatabase(CliOutput output, Options options) {
+        Path databasePath = databasePath(options);
+        output.printSetting("database", "Database", databasePath == null ? databaseLocation(options) : databasePath);
     }
 
     private static Path databasePath(Options options) {
@@ -1147,15 +1199,18 @@ public final class Cli implements Callable<Integer> {
 
     @Command(
             name = "doctor",
-            description = "Check the configuration, database, credentials, and AniDB login.",
+            description = "Check the configuration, database, credentials, and AniDB login. JSON gives one "
+                    + "object per check.",
             mixinStandardHelpOptions = true)
-    static final class DoctorCommand extends SimpleCommand {
+    static final class DoctorCommand extends DataCommand {
         @Override
         public Integer call() throws Exception {
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
-                return application.doctor(output) ? CliExitCode.OK : CliExitCode.FAILED;
+                boolean healthy = application.doctor(output);
+                output.finishRecords();
+                return healthy ? CliExitCode.OK : CliExitCode.FAILED;
             }
         }
     }

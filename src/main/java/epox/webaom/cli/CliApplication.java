@@ -1561,38 +1561,42 @@ public final class CliApplication implements AutoCloseable {
 
     public boolean doctor(CliOutput output) {
         boolean healthy = true;
-        output.printPath("Configuration", Path.of(options.getFilePath()));
+        output.printCheck("configuration", "Configuration", Path.of(options.getFilePath()));
         // doctor opens without requiring the database so that database failures become a reported
         // check rather than an abort; diagnosing them is the point of the command.
         if (AppContext.databaseManager != null && AppContext.databaseManager.isConnected()) {
-            output.printCheck("Database", "ok", true);
+            output.printCheck("database", "Database", "ok", true);
         } else {
             String failure = openDatabase(options);
             if (failure == null) {
-                output.printCheck("Database", "ok", true);
+                output.printCheck("database", "Database", "ok", true);
             } else {
-                output.printCheck("Database", failure, false);
+                output.printCheck("database", "Database", failure, false);
                 healthy = false;
             }
         }
         String username = resolvedUsername();
         if (storedPasswordUnreadable()) {
             output.printCheck(
-                    "Credentials", UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login")), false);
+                    "credentials",
+                    "Credentials",
+                    UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login")),
+                    false);
             healthy = false;
         } else if (username == null || resolvedPassword() == null) {
             output.printCheck(
+                    "credentials",
                     "Credentials",
                     "missing (run `" + LaunchedCommand.command("login") + "` or set WEBAOM_USERNAME/WEBAOM_PASSWORD)",
                     false);
             healthy = false;
         } else {
-            output.printCheck("Credentials", "configured for " + username, true);
+            output.printCheck("credentials", "Credentials", "configured for " + username, true);
             try {
                 connection();
-                output.printCheck("AniDB", "authenticated", true);
+                output.printCheck("anidb", "AniDB", "authenticated", true);
             } catch (Exception exception) {
-                output.printCheck("AniDB", usefulMessage(exception), false);
+                output.printCheck("anidb", "AniDB", usefulMessage(exception), false);
                 healthy = false;
             }
         }

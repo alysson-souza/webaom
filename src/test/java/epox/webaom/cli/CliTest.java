@@ -186,15 +186,114 @@ class CliTest {
     }
 
     @Test
-    void formatIsOnlyAcceptedByCommandsThatProduceFileResults() {
-        Invocation fileHelp = invoke("identify", "--help");
-        Invocation configHelp = invoke("config", "show", "--help");
-        Invocation unsupported = invoke("config", "show", "--format", "json");
+    void formatIsOnlyAcceptedByCommandsThatPrintData() {
+        for (String[] command : new String[][] {
+            {"identify"}, {"doctor"}, {"config", "show"}, {"config", "path"}, {"rules", "show"}, {"rules", "check"}
+        }) {
+            List<String> help = new java.util.ArrayList<>(List.of(command));
+            help.add("--help");
+            assertTrue(invoke(help.toArray(String[]::new)).out().contains("--format"), String.join(" ", command));
+        }
+        Invocation unsupported = invoke("rules", "set", "--format", "json", "rules.conf");
 
-        assertTrue(fileHelp.out().contains("--format"));
-        assertFalse(configHelp.out().contains("--format"));
         assertEquals(2, unsupported.exitCode());
         assertTrue(unsupported.err().contains("Unknown options"));
+    }
+
+    @Test
+    void doctorWritesOneObjectPerCheck() {
+        Path config = temporaryDirectory.resolve("doctor-format-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:oracle:thin:alice/secret@db.example:1521/webaom");
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation jsonl = invoke("doctor", "--config", config.toString(), "--format", "jsonl");
+        Invocation json = invoke("doctor", "--config", config.toString(), "--format", "json");
+
+        assertEquals(1, jsonl.exitCode());
+        List<String> lines = jsonl.out().lines().toList();
+        assertEquals(3, lines.size(), jsonl.out());
+        assertEquals(
+                "{\"check\":\"configuration\",\"ok\":true,\"message\":\"" + CliOutput.escape(config.toString()) + "\"}",
+                lines.get(0));
+        assertTrue(lines.get(1).startsWith("{\"check\":\"database\",\"ok\":false,\"message\":\"Unsupported database"));
+        assertTrue(lines.get(2).startsWith("{\"check\":\"credentials\",\"ok\":false,"));
+        assertFalse(jsonl.out().contains("alice"));
+        assertEquals(1, json.exitCode());
+        assertEquals("[" + String.join(",", lines) + "]", json.out().trim());
+    }
+
+    @Test
+    void configShowAndPathWriteOneObjectPerSetting() {
+        Path config = temporaryDirectory.resolve("config-format-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:postgresql://db.example/webaom?user=alice");
+        options.setBoolean(Options.BOOL_AUTO_RENAME, true);
+        options.setBoolean(Options.BOOL_ADD_FILE, false);
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation show = invoke("config", "show", "--config", config.toString(), "--format", "jsonl");
+        Invocation path = invoke("config", "path", "--config", config.toString(), "--format", "json");
+
+        assertEquals(0, show.exitCode());
+        assertEquals(
+                List.of(
+                        "{\"key\":\"configuration\",\"value\":\"" + CliOutput.escape(config.toString()) + "\"}",
+                        "{\"key\":\"anidb.host\",\"value\":\"api.anidb.net\"}",
+                        "{\"key\":\"rename.auto\",\"value\":true}",
+                        "{\"key\":\"mylist.add\",\"value\":false}",
+                        "{\"key\":\"database\",\"value\":\"jdbc:postgresql://db.example/webaom?user=<redacted>\"}"),
+                show.out().lines().toList());
+        assertEquals(0, path.exitCode());
+        assertEquals(
+                "[{\"key\":\"configuration\",\"value\":\"" + CliOutput.escape(config.toString()) + "\"},"
+                        + "{\"key\":\"database\",\"value\":\"jdbc:postgresql://db.example/webaom?user=<redacted>\"}]",
+                path.out().trim());
+    }
+
+    @Test
+    void rulesCheckWritesOneObjectPerProblem() throws Exception {
+        Path invalid = Files.writeString(
+                temporaryDirectory.resolve("two-problems.conf"), "[rename]\nIF A(Test) ADD 'bad'\nDO BOGUS\n");
+        Path valid = Files.writeString(temporaryDirectory.resolve("valid.conf"), "[rename]\nDO ADD %eng\n");
+
+        Invocation problems = invoke("rules", "check", invalid.toString(), "--format", "jsonl");
+        Invocation array = invoke("rules", "check", invalid.toString(), "--format", "json");
+        Invocation clean = invoke("rules", "check", valid.toString(), "--format", "json");
+        Invocation cleanLines = invoke("rules", "check", valid.toString(), "--format", "jsonl");
+
+        assertEquals(1, problems.exitCode());
+        assertEquals(
+                List.of(
+                        "{\"line\":2,\"column\":21,\"message\":\"conditional rule is missing DO\"}",
+                        "{\"line\":3,\"column\":1,\"message\":\"unsupported operation\"}"),
+                problems.out().lines().toList());
+        assertTrue(problems.err().contains("Rules are invalid"), problems.err());
+        assertEquals(1, array.exitCode());
+        assertEquals(
+                "[" + String.join(",", problems.out().lines().toList()) + "]",
+                array.out().trim());
+        assertEquals(0, clean.exitCode());
+        assertEquals("[]", clean.out().trim());
+        assertEquals(0, cleanLines.exitCode());
+        assertTrue(cleanLines.out().isEmpty());
+    }
+
+    @Test
+    void rulesShowWritesOneObjectPerSection() throws Exception {
+        Path config = temporaryDirectory.resolve("rules-show-format-config");
+        Path rules = Files.writeString(temporaryDirectory.resolve("show.conf"), "[rename]\nDO ADD %eng\n");
+        assertEquals(
+                0,
+                invoke("rules", "set", rules.toString(), "--config", config.toString())
+                        .exitCode());
+
+        Invocation show = invoke("rules", "show", "--config", config.toString(), "--format", "jsonl");
+
+        assertEquals(0, show.exitCode());
+        assertEquals(
+                List.of("{\"section\":\"rename\",\"rules\":\"DO ADD %eng\"}", "{\"section\":\"move\",\"rules\":\"\"}"),
+                show.out().lines().toList());
     }
 
     @Test
