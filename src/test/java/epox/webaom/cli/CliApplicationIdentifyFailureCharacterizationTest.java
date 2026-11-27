@@ -14,11 +14,15 @@
 package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -119,7 +123,7 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         job.ed2kHash = "cached-hash";
         when(jobs.add(source.toFile())).thenReturn(job);
         AniDBFileClient client = connectedClient();
-        when(client.retrieveFileData(eq(job.fileSize), eq("cached-hash"), anyString()))
+        when(client.lookupFile(eq(job.fileSize), eq("cached-hash"), anyString()))
                 .thenThrow(new AniDBException(AniDBException.ANIDB_UNREACHABLE, "timed out"));
 
         CliException failure = assertThrows(CliException.class, () -> application(client)
@@ -137,7 +141,7 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         job.ed2kHash = "cached-hash";
         when(jobs.add(source.toFile())).thenReturn(job);
         AniDBFileClient client = connectedClient();
-        when(client.retrieveFileData(eq(job.fileSize), eq("cached-hash"), anyString()))
+        when(client.lookupFile(eq(job.fileSize), eq("cached-hash"), anyString()))
                 .thenThrow(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
 
         CliException failure = assertThrows(CliException.class, () -> application(client)
@@ -159,8 +163,8 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         when(jobs.add(source.toFile())).thenReturn(job);
         when(databaseManager.update(0, job, DatabaseManager.INDEX_JOB)).thenReturn(false);
         AniDBFileClient client = connectedClient();
-        when(client.retrieveFileData(55, source.getFileName().toString())).thenReturn(null);
-        when(client.getLastError()).thenReturn("No such file");
+        when(client.lookupFile(55, source.getFileName().toString()))
+                .thenReturn(new AniDBFileClient.FileLookup(null, true, "No such file"));
 
         CliFileResult result = application(client)
                 .identify(List.of(source), silentOutput(), CliApplication.Refresh.REMOTE)
@@ -170,7 +174,60 @@ class CliApplicationIdentifyFailureCharacterizationTest {
         assertTrue(result.persistenceFailed);
         assertTrue(result.message.startsWith("No such file"));
         assertTrue(result.message.contains("not saved locally"));
-        verify(client).retrieveFileData(55, source.getFileName().toString());
+        verify(client).lookupFile(55, source.getFileName().toString());
+    }
+
+    @Test
+    void serverErrorFailsTheLookupAndKeepsThePreviousIdentification() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("server-error.mkv"), "video");
+        Job job = cachedIdentifiedJob(source);
+        AniDBFile cachedFile = job.anidbFile;
+        AniDBFileClient client = connectedClient();
+        when(client.lookupFile(55, source.getFileName().toString()))
+                .thenReturn(new AniDBFileClient.FileLookup(null, false, "Internal server error on server-error.mkv."));
+
+        CliFileResult result = application(client)
+                .identify(List.of(source), silentOutput(), CliApplication.Refresh.REMOTE)
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.FAILED, result.status);
+        assertTrue(result.message.contains("Internal server error"));
+        assertSame(cachedFile, job.anidbFile);
+        assertTrue(job.check(Job.FINISHED));
+        verify(databaseManager, never()).update(anyInt(), any(), anyInt());
+    }
+
+    @Test
+    void unreadableMetadataFailsTheLookupAndKeepsThePreviousIdentification() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("garbled.mkv"), "video");
+        Job job = cachedIdentifiedJob(source);
+        AniDBFile cachedFile = job.anidbFile;
+        AniDBFileClient client = connectedClient();
+        String[] garbled = {"55", "too", "short"};
+        when(client.lookupFile(55, source.getFileName().toString()))
+                .thenReturn(new AniDBFileClient.FileLookup(garbled, false, null));
+        when(AppContext.cache.parseFileWithPersistence(garbled, job))
+                .thenReturn(new Cache.FileParseResult(null, false));
+
+        CliFileResult result = application(client)
+                .identify(List.of(source), silentOutput(), CliApplication.Refresh.REMOTE)
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.FAILED, result.status);
+        assertTrue(result.message.contains("could not be read"));
+        assertSame(cachedFile, job.anidbFile);
+        verify(databaseManager, never()).update(anyInt(), any(), anyInt());
+    }
+
+    private Job cachedIdentifiedJob(Path source) throws Exception {
+        Job job = new Job(source.toFile(), Job.FINISHED);
+        job.fileSize = Files.size(source);
+        job.ed2kHash = "cached-hash";
+        AniDBFile cachedFile = new AniDBFile(55);
+        cachedFile.setFileId(55);
+        job.anidbFile = cachedFile;
+        when(jobs.add(source.toFile())).thenReturn(job);
+        return job;
     }
 
     private CliApplication application(AniDBFileClient client) {

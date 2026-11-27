@@ -397,16 +397,33 @@ public final class CliApplication implements AutoCloseable {
 
         AniDBFileClient client = connection();
         // A full refresh must resolve by hash; the cached file id is part of the stale identity.
-        String[] fields = refresh != Refresh.FULL && job.anidbFile != null && job.anidbFile.getFileId() > 0
-                ? client.retrieveFileData(job.anidbFile.getFileId(), job.currentFile.getName())
-                : client.retrieveFileData(job.fileSize, job.ed2kHash, job.currentFile.getName());
-        Cache.FileParseResult parseResult =
-                fields == null ? null : AppContext.cache.parseFileWithPersistence(fields, job);
-        if (parseResult == null || parseResult.file() == null) {
+        AniDBFileClient.FileLookup lookup =
+                refresh != Refresh.FULL && job.anidbFile != null && job.anidbFile.getFileId() > 0
+                        ? client.lookupFile(job.anidbFile.getFileId(), job.currentFile.getName())
+                        : client.lookupFile(job.fileSize, job.ed2kHash, job.currentFile.getName());
+        if (lookup.noSuchFile()) {
             result.status = CliFileResult.Status.UNKNOWN;
-            result.message = client.getLastError();
+            result.message = lookup.error();
             job.setStatus(Job.UNKNOWN, false);
             recordPersistenceResult(result, AppContext.databaseManager.update(0, job, DatabaseManager.INDEX_JOB));
+            return;
+        }
+        // Only a definitive "no such file" says anything about the file. A server error or an unexpected
+        // reply says nothing, so whatever the database holds for it stays as it was.
+        if (lookup.fields() == null) {
+            result.status = CliFileResult.Status.FAILED;
+            result.message = valueOr(lookup.error(), "AniDB lookup failed.");
+            return;
+        }
+        Cache.FileParseResult parseResult;
+        try {
+            parseResult = AppContext.cache.parseFileWithPersistence(lookup.fields(), job);
+        } catch (RuntimeException malformed) {
+            parseResult = null;
+        }
+        if (parseResult == null || parseResult.file() == null) {
+            result.status = CliFileResult.Status.FAILED;
+            result.message = "AniDB's reply for this file could not be read.";
             return;
         }
 

@@ -320,8 +320,10 @@ class CliApplicationMylistTest {
         when(client.connect()).thenReturn(true);
         when(client.encrypt()).thenReturn(25);
         when(client.login()).thenReturn(true);
-        when(client.retrieveFileData(anyInt(), anyString())).thenReturn(fileFields());
-        when(client.retrieveFileData(anyLong(), any(), anyString())).thenReturn(fileFields());
+        when(client.lookupFile(anyInt(), anyString()))
+                .thenReturn(new AniDBFileClient.FileLookup(fileFields(), false, null));
+        when(client.lookupFile(anyLong(), any(), anyString()))
+                .thenReturn(new AniDBFileClient.FileLookup(fileFields(), false, null));
 
         AniDBFile anidbFile = new AniDBFile(4242);
         anidbFile.setFileId(4242);

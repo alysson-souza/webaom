@@ -42,29 +42,55 @@ public class AniDBFileClient extends AniDBConnection {
     }
 
     public String[] retrieveFileData(long fileSize, String ed2kHash, String fileName) throws AniDBException {
-        String query = "size=" + fileSize + "&ed2k=" + ed2kHash + FILE_AND_ANIME_CODES;
-        String ed2kLink = "ed2k://|file|" + fileName + "|" + fileSize + "|" + ed2kHash + "|";
-        return retrieveFileData(send("FILE", query, true), ed2kLink);
+        return lookupFile(fileSize, ed2kHash, fileName).fields();
     }
 
     public String[] retrieveFileData(int fileId, String fileName) throws AniDBException {
-        return retrieveFileData(send("FILE", "fid=" + fileId + FILE_AND_ANIME_CODES, true), fileName);
+        return lookupFile(fileId, fileName).fields();
     }
 
-    private String[] retrieveFileData(AniDBConnectionResponse response, String fileName) {
-        switch (response.code) {
-            case AniDBConnectionResponse.FILE:
-                return StringUtilities.split(response.data, '|');
-            case AniDBConnectionResponse.NO_SUCH_FILE:
-                error("No such file in AniDB: " + fileName);
-                break;
-            case AniDBConnectionResponse.INTERNAL_SERVER_ERROR:
-                error("Internal server error on " + fileName + ". (Illegal char in epname?)");
-                break;
-            default:
-                error("Unexpected response (" + response.code + "): " + response.message);
+    /**
+     * Answer to a FILE lookup.
+     *
+     * @param fields the reply's data fields, or null when AniDB sent no file data
+     * @param noSuchFile whether AniDB definitively answered that it has no such file (reply 320)
+     * @param error why there are no fields, or null when there are
+     */
+    public record FileLookup(String[] fields, boolean noSuchFile, String error) {}
+
+    /** Looks a file up by size and ED2K hash, telling "no such file" apart from any other failure. */
+    public FileLookup lookupFile(long fileSize, String ed2kHash, String fileName) throws AniDBException {
+        String query = "size=" + fileSize + "&ed2k=" + ed2kHash + FILE_AND_ANIME_CODES;
+        String ed2kLink = "ed2k://|file|" + fileName + "|" + fileSize + "|" + ed2kHash + "|";
+        return lookupFile(send("FILE", query, true), ed2kLink);
+    }
+
+    /** Looks a file up by its AniDB file id, telling "no such file" apart from any other failure. */
+    public FileLookup lookupFile(int fileId, String fileName) throws AniDBException {
+        return lookupFile(send("FILE", "fid=" + fileId + FILE_AND_ANIME_CODES, true), fileName);
+    }
+
+    private FileLookup lookupFile(AniDBConnectionResponse response, String fileName) {
+        String failure;
+        if (response == null) {
+            failure = "AniDB sent no reply for " + fileName + ".";
+        } else {
+            switch (response.code) {
+                case AniDBConnectionResponse.FILE:
+                    return new FileLookup(StringUtilities.split(response.data, '|'), false, null);
+                case AniDBConnectionResponse.NO_SUCH_FILE:
+                    failure = "No such file in AniDB: " + fileName;
+                    error(failure);
+                    return new FileLookup(null, true, failure);
+                case AniDBConnectionResponse.INTERNAL_SERVER_ERROR:
+                    failure = "Internal server error on " + fileName + ". (Illegal char in epname?)";
+                    break;
+                default:
+                    failure = "Unexpected response (" + response.code + "): " + response.message;
+            }
         }
-        return null;
+        error(failure);
+        return new FileLookup(null, false, failure);
     }
 
     /**
