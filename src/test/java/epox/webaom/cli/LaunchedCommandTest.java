@@ -65,18 +65,28 @@ class LaunchedCommandTest {
     }
 
     @Test
-    void aNativeLauncherOnPathIsNamedByItsBareName() {
-        Map<String, String> environment = Map.of("PATH", "/usr/local/bin" + File.pathSeparator + "/opt/webaom/bin");
+    void aNativeLauncherOnPathIsNamedByItsBareName(@TempDir Path temporaryDirectory) throws Exception {
+        // Not "WebAOM": on a case-insensitive disk that would also be found as "webaom", the preferred name.
+        Path launcher = executable(temporaryDirectory.resolve("opt/webaom/bin/WebAOM-portable"));
+        Path local = Files.createDirectories(temporaryDirectory.resolve("usr/local/bin"));
+        Map<String, String> environment = Map.of("PATH", searchPath(local, launcher.getParent()));
 
-        assertEquals("WebAOM", LaunchedCommand.resolve(environment, "/opt/webaom/bin/WebAOM", null, HOME));
+        assertEquals("WebAOM-portable", LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
+    }
+
+    @Test
+    void aSameNamedProgramEarlierOnPathShadowsTheLauncher(@TempDir Path temporaryDirectory) throws Exception {
+        Path launcher = executable(temporaryDirectory.resolve("opt/webaom/bin/WebAOM"));
+        Path other =
+                executable(temporaryDirectory.resolve("usr/local/bin/WebAOM")).getParent();
+        Map<String, String> environment = Map.of("PATH", searchPath(other, launcher.getParent()));
+
+        assertEquals(launcher.toString(), LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
     }
 
     @Test
     void aWebaomLinkOnPathToTheLauncherIsNamedWebaom(@TempDir Path temporaryDirectory) throws Exception {
-        Path launcher = Files.writeString(
-                Files.createDirectories(temporaryDirectory.resolve("opt/webaom/bin"))
-                        .resolve("WebAOM"),
-                "");
+        Path launcher = executable(temporaryDirectory.resolve("opt/webaom/bin/WebAOM"));
         Path bin = Files.createDirectories(temporaryDirectory.resolve("usr/bin"));
         Files.createSymbolicLink(bin.resolve("webaom"), launcher);
         Map<String, String> environment = Map.of("PATH", bin.toString());
@@ -85,13 +95,21 @@ class LaunchedCommandTest {
     }
 
     @Test
-    void aWebaomOnPathThatIsAnotherProgramIsNotUsed(@TempDir Path temporaryDirectory) throws Exception {
-        Path launcher = Files.writeString(
-                Files.createDirectories(temporaryDirectory.resolve("opt/webaom/bin"))
-                        .resolve("WebAOM"),
-                "");
+    void anEarlierWebaomOnPathShadowsTheLinkToTheLauncher(@TempDir Path temporaryDirectory) throws Exception {
+        Path launcher = executable(temporaryDirectory.resolve("opt/webaom/bin/WebAOM"));
+        Path other =
+                executable(temporaryDirectory.resolve("usr/local/bin/webaom")).getParent();
         Path bin = Files.createDirectories(temporaryDirectory.resolve("usr/bin"));
-        Files.writeString(bin.resolve("webaom"), "#!/bin/sh\n");
+        Files.createSymbolicLink(bin.resolve("webaom"), launcher);
+        Map<String, String> environment = Map.of("PATH", searchPath(other, bin));
+
+        assertEquals(launcher.toString(), LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
+    }
+
+    @Test
+    void aWebaomOnPathThatIsAnotherProgramIsNotUsed(@TempDir Path temporaryDirectory) throws Exception {
+        Path launcher = executable(temporaryDirectory.resolve("opt/webaom/bin/WebAOM"));
+        Path bin = executable(temporaryDirectory.resolve("usr/bin/webaom")).getParent();
         Map<String, String> environment = Map.of("PATH", bin.toString());
 
         assertEquals(launcher.toString(), LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
@@ -106,9 +124,32 @@ class LaunchedCommandTest {
     }
 
     @Test
-    void theWindowsConsoleLauncherIsNamedWithoutItsExtension() {
-        assertEquals(
-                "webaom-cli", LaunchedCommand.resolve(Map.of(), "/Program Files/WebAOM/webaom-cli.exe", null, HOME));
+    void theWindowsConsoleLauncherOnPathIsNamedWithoutItsExtension(@TempDir Path temporaryDirectory) throws Exception {
+        Path launcher = Files.writeString(
+                Files.createDirectories(temporaryDirectory.resolve("WebAOM")).resolve("webaom-cli.exe"), "");
+        Map<String, String> environment =
+                Map.of("PATH", launcher.getParent().toString(), "PATHEXT", ".COM;.EXE;.BAT;.CMD");
+
+        assertEquals("webaom-cli", LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
+    }
+
+    @Test
+    void theWindowsConsoleLauncherOffPathIsNamedByItsFullPath(@TempDir Path temporaryDirectory) throws Exception {
+        Path launcher = Files.writeString(
+                Files.createDirectories(temporaryDirectory.resolve("Program Files/WebAOM"))
+                        .resolve("webaom-cli.exe"),
+                "");
+        // An earlier webaom-cli.cmd is what cmd would run for "webaom-cli", so the bare name isn't this launcher.
+        Path other = Files.writeString(
+                        Files.createDirectories(temporaryDirectory.resolve("tools"))
+                                .resolve("webaom-cli.cmd"),
+                        "")
+                .getParent();
+        Map<String, String> environment =
+                Map.of("PATH", searchPath(other, launcher.getParent()), "PATHEXT", ".COM;.EXE;.BAT;.CMD");
+
+        assertEquals("\"" + launcher + "\"", LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
+        assertEquals("\"" + launcher + "\"", LaunchedCommand.resolve(Map.of(), launcher.toString(), null, HOME));
     }
 
     @Test
@@ -122,5 +163,20 @@ class LaunchedCommandTest {
     @Test
     void commandAppendsTheSubcommandPath() {
         assertEquals("webaom db upgrade", LaunchedCommand.command("db upgrade"));
+    }
+
+    private static Path executable(Path file) throws Exception {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "#!/bin/sh\n");
+        if (!file.toFile().setExecutable(true)) {
+            throw new IllegalStateException("could not make " + file + " executable");
+        }
+        return file;
+    }
+
+    private static String searchPath(Path... entries) {
+        return String.join(
+                File.pathSeparator,
+                java.util.Arrays.stream(entries).map(Path::toString).toList());
     }
 }
