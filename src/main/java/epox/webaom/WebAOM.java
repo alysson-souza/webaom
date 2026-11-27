@@ -26,13 +26,18 @@ import epox.swing.layout.WindowLayoutPolicy;
 import epox.swing.layout.WindowLayoutSupport;
 import epox.swing.layout.WindowPlacement;
 import epox.webaom.cli.Cli;
+import java.awt.AWTError;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Rectangle;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.util.OptionalInt;
+import java.util.function.IntSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
@@ -41,6 +46,7 @@ import javax.swing.WindowConstants;
 import javax.swing.plaf.FontUIResource;
 
 public class WebAOM {
+    private static final int DESKTOP_START_FAILED = 1;
     private static final Dimension MAIN_WINDOW_MINIMUM_SIZE = new Dimension(800, 648);
     private static final DisplayEnvironment DISPLAY_ENVIRONMENT = DisplayEnvironment.current();
     private static final WindowLayoutPolicy WINDOW_LAYOUT_POLICY = new WindowLayoutPolicy();
@@ -49,13 +55,44 @@ public class WebAOM {
         if (args.length > 0) {
             System.exit(Cli.execute(args));
         }
+        startWithoutArguments(
+                        GraphicsEnvironment.isHeadless(),
+                        Cli::execute,
+                        () -> {
+                            configureRendering();
+                            launch();
+                        },
+                        System.err)
+                .ifPresent(System::exit);
+    }
+
+    /**
+     * Starts WebAOM when it was launched without arguments.
+     *
+     * <p>Without a display, for example over SSH on a NAS, there is no desktop app to start, so the CLI help is
+     * printed instead. With a display the desktop app starts; if that fails, one line goes to {@code err}.
+     *
+     * @param headless whether no display is available
+     * @param cliHelp prints the CLI help and returns its exit code
+     * @param desktop starts the desktop app
+     * @param err where a start failure is reported
+     * @return the exit code, or empty when the desktop app is running
+     */
+    static OptionalInt startWithoutArguments(boolean headless, IntSupplier cliHelp, Runnable desktop, PrintStream err) {
+        if (headless) {
+            return OptionalInt.of(cliHelp.getAsInt());
+        }
         try {
-            configureRendering();
-            launch();
-        } catch (Exception e) {
-            AppContext.dialog("Exception", e.getMessage());
-            e.printStackTrace();
-            System.exit(0);
+            desktop.run();
+            return OptionalInt.empty();
+        } catch (RuntimeException | AWTError | LinkageError e) {
+            // AWT reports an unreachable window server with AWTError and a JRE without desktop
+            // libraries with UnsatisfiedLinkError, so both count as a failed start.
+            String reason = e.getMessage() == null || e.getMessage().isBlank()
+                    ? e.getClass().getSimpleName()
+                    : e.getMessage();
+            err.println("Error: Could not start WebAOM: " + reason);
+            return OptionalInt.of(DESKTOP_START_FAILED);
         }
     }
 
