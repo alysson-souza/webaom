@@ -65,6 +65,10 @@ public final class CliFileResult {
         public final Path source;
         public final Path target;
         public boolean applied;
+        /** The source's size and modification time when the move was planned, or -1 when not read. */
+        long plannedSize = -1;
+
+        long plannedModifiedTime = -1;
 
         CompanionMove(Path source, Path target) {
             this.source = source;

@@ -37,6 +37,8 @@ import epox.webaom.data.Group;
 import epox.webaom.db.DatabaseManager;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -323,6 +325,156 @@ class CliApplicationRenameCharacterizationTest {
         assertTrue(result.target.getFileName().toString().endsWith(".mkv"));
         assertTrue(result.target.getFileName().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
                 <= Rules.MAX_FILENAME_BYTES);
+    }
+
+    @Test
+    void twoFilesWithTheSameTargetFailTheirPlanAndNothingIsApplied() throws Exception {
+        Path first = Files.writeString(tempDirectory.resolve("first.mkv"), "first");
+        Path second = Files.writeString(tempDirectory.resolve("second.mkv"), "second");
+        when(jobs.add(first.toFile())).thenReturn(identifiedJob(first));
+        when(jobs.add(second.toFile())).thenReturn(identifiedJob(second));
+        StringWriter err = new StringWriter();
+
+        List<CliFileResult> results = application(renameRules("same"))
+                .rename(List.of(first, second), false, true, null, output(new PrintWriter(err, true)));
+
+        for (CliFileResult result : results) {
+            assertEquals(CliFileResult.Status.FAILED, result.status);
+            assertTrue(result.message.contains(first.toString()), result.message);
+            assertTrue(result.message.contains(second.toString()), result.message);
+            assertFalse(result.applied);
+        }
+        assertTrue(Files.exists(first));
+        assertTrue(Files.exists(second));
+        assertFalse(Files.exists(tempDirectory.resolve("same.mkv")));
+        assertTrue(err.toString().contains("nothing was applied"), err.toString());
+    }
+
+    @Test
+    void anOccupiedDestinationFailsOnlyThatFileAndTheRestIsApplied() throws Exception {
+        Path blockedDirectory = Files.createDirectories(tempDirectory.resolve("blocked"));
+        Path freeDirectory = Files.createDirectories(tempDirectory.resolve("free"));
+        Path blocked = Files.writeString(blockedDirectory.resolve("episode.mkv"), "blocked");
+        Path occupant = Files.writeString(blockedDirectory.resolve("renamed.mkv"), "already here");
+        Path free = Files.writeString(freeDirectory.resolve("episode.mkv"), "free");
+        when(jobs.add(blocked.toFile())).thenReturn(identifiedJob(blocked));
+        when(jobs.add(free.toFile())).thenReturn(identifiedJob(free));
+        StringWriter err = new StringWriter();
+
+        List<CliFileResult> results = application(renameRules("renamed"))
+                .rename(List.of(blocked, free), false, true, null, output(new PrintWriter(err, true)));
+
+        CliFileResult blockedResult = resultFor(results, blocked);
+        CliFileResult freeResult = resultFor(results, free);
+        assertEquals(CliFileResult.Status.FAILED, blockedResult.status);
+        assertTrue(blockedResult.message.contains("Destination already exists: " + occupant), blockedResult.message);
+        assertEquals("already here", Files.readString(occupant));
+        assertTrue(Files.exists(blocked));
+        assertEquals(CliFileResult.Status.RENAMED, freeResult.status, freeResult.message);
+        assertTrue(Files.exists(freeDirectory.resolve("renamed.mkv")));
+        assertTrue(err.toString().contains("Plan validated. Applying 1 file."), err.toString());
+    }
+
+    @Test
+    void aSourceThatChangesAfterThePlanIsSkippedAndLeftInPlace() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
+        when(jobs.add(source.toFile())).thenReturn(identifiedJob(source));
+        PrintWriter err = onStderr("Plan validated", () -> {
+            Files.writeString(source, "a different, longer video");
+        });
+
+        CliFileResult result = application(renameRules("renamed"))
+                .rename(List.of(source), false, true, null, output(err))
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.message.contains("changed since the plan"), result.message);
+        assertTrue(Files.exists(source));
+        assertFalse(Files.exists(tempDirectory.resolve("renamed.mkv")));
+    }
+
+    @Test
+    void aCompanionThatChangesAfterThePlanKeepsTheWholeFileInPlace() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
+        Path subtitle = Files.writeString(tempDirectory.resolve("episode.en.srt"), "subtitle");
+        when(jobs.add(source.toFile())).thenReturn(identifiedJob(source));
+        PrintWriter err = onStderr("Plan validated", () -> {
+            Files.writeString(subtitle, "a corrected, longer subtitle");
+        });
+
+        CliFileResult result = application(renameRules("renamed"))
+                .rename(List.of(source), false, true, null, output(err))
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.message.contains(subtitle.toString()), result.message);
+        assertTrue(Files.exists(source));
+        assertTrue(Files.exists(subtitle));
+    }
+
+    @Test
+    void aDestinationTakenAfterThePlanIsSkippedBeforeAnythingMoves() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
+        Path target = tempDirectory.resolve("renamed.mkv");
+        when(jobs.add(source.toFile())).thenReturn(identifiedJob(source));
+        PrintWriter err = onStderr("Plan validated", () -> {
+            Files.writeString(target, "arrived meanwhile");
+        });
+
+        CliFileResult result = application(renameRules("renamed"))
+                .rename(List.of(source), false, true, null, output(err))
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.message.contains("Destination now exists: " + target), result.message);
+        assertEquals("arrived meanwhile", Files.readString(target));
+        assertTrue(Files.exists(source));
+    }
+
+    private static CliFileResult resultFor(List<CliFileResult> results, Path source) {
+        return results.stream()
+                .filter(result -> result.source.equals(source))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static CliOutput output(PrintWriter err) {
+        return new CliOutput(
+                new PrintWriter(OutputStream.nullOutputStream()), err, CliOutput.Format.TABLE, true, false);
+    }
+
+    @FunctionalInterface
+    interface FileChange {
+        void run() throws Exception;
+    }
+
+    /** A stderr that runs {@code change} once, as soon as {@code marker} is written to it. */
+    static PrintWriter onStderr(String marker, FileChange change) {
+        return new PrintWriter(
+                new Writer() {
+                    private final StringBuilder written = new StringBuilder();
+                    private boolean fired;
+
+                    @Override
+                    public void write(char[] characters, int offset, int length) {
+                        written.append(characters, offset, length);
+                        if (!fired && written.indexOf(marker) >= 0) {
+                            fired = true;
+                            try {
+                                change.run();
+                            } catch (Exception exception) {
+                                throw new IllegalStateException(exception);
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void flush() {}
+
+                    @Override
+                    public void close() {}
+                },
+                true);
     }
 
     private CliApplication application(Rules rules) {

@@ -23,6 +23,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import epox.webaom.AppContext;
@@ -152,6 +154,28 @@ class CliApplicationBatchTest {
             assertTrue(err.toString().contains("1 file, 0 failed or unknown"), format + ": " + err);
             assertTrue(!out.toString().contains("failed or unknown"), format + ": " + out);
         }
+    }
+
+    @Test
+    void aFileThatChangesAfterThePlanGetsNoMylistWrite() throws Exception {
+        Path file = mediaFile("a.mkv");
+        AniDBFileClient client = identifiedClient();
+        CliOutput output = new CliOutput(
+                new PrintWriter(out, true),
+                CliApplicationRenameCharacterizationTest.onStderr("Plan validated", () -> {
+                    Files.writeString(file, "replaced by a different, longer episode");
+                }),
+                CliOutput.Format.TABLE,
+                false,
+                false);
+
+        CliFileResult result = application(client)
+                .mylist(List.of(file), CliApplication.MylistAction.ADD, CliApplication.MylistOverrides.none(), output)
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.message.contains("changed since the plan"), result.message);
+        verify(client, never()).addToMylist(any(Job.class), any(), any());
     }
 
     private static List<Long> lineCounts(List<String> snapshots) {

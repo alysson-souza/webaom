@@ -38,6 +38,7 @@ import epox.webaom.net.AniDBSessionLock;
 import epox.webaom.util.PlatformPaths;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -638,12 +639,18 @@ public final class CliApplication implements AutoCloseable {
             }
         }
 
-        planCompanionMoves(results, extensions);
-        validateDestinations(results);
-        if (apply) {
-            applyMoves(results, output);
+        boolean collision = planCompanionMoves(results, extensions);
+        collision |= validateDestinations(results);
+        if (collision) {
+            output.notice("Two or more files would end up at the same path"
+                    + (apply ? ", so nothing was applied" : "")
+                    + ". Change the rules so that each file gets its own name, then run again.");
         }
-        return results;
+        if (!apply || collision) {
+            results.forEach(output::emit);
+            return results;
+        }
+        return applyPlan(results, CliApplication::canApplyMove, null, output);
     }
 
     /**
@@ -654,14 +661,18 @@ public final class CliApplication implements AutoCloseable {
         return source.toString().equals(target.toString());
     }
 
-    static void planCompanionMoves(List<CliFileResult> results, Set<String> mediaExtensions) throws CliException {
+    /**
+     * Plans the moves of each planned file's companions, such as subtitles. A file whose companions can't be
+     * listed fails. Returns whether a companion would follow two files at once, which stops the whole run.
+     */
+    static boolean planCompanionMoves(List<CliFileResult> results, Set<String> mediaExtensions) {
         Set<Path> primarySources = new HashSet<>();
         for (CliFileResult result : results) {
             primarySources.add(result.source.toAbsolutePath().normalize());
         }
 
-        Map<Path, CliFileResult.CompanionMove> plannedBySource = new HashMap<>();
-        List<String> errors = new ArrayList<>();
+        Map<Path, CliFileResult> ownerByCompanion = new HashMap<>();
+        boolean collision = false;
         for (CliFileResult result : results) {
             if (result.target == null
                     || rulesLeavePathUnchanged(result.source, result.target)
@@ -676,7 +687,9 @@ public final class CliApplication implements AutoCloseable {
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(result.source.getParent())) {
                 stream.forEach(entries::add);
             } catch (IOException exception) {
-                errors.add("Cannot inspect companion files for " + result.source + ": " + usefulMessage(exception));
+                failPlan(
+                        result,
+                        "Cannot inspect companion files for " + result.source + ": " + usefulMessage(exception));
                 continue;
             }
             entries.sort(Comparator.comparing(path -> path.getFileName().toString()));
@@ -702,92 +715,113 @@ public final class CliApplication implements AutoCloseable {
                     continue;
                 }
 
+                CliFileResult previous = ownerByCompanion.putIfAbsent(companionSource, result);
+                if (previous != null) {
+                    String detail = "Companion file " + companionSource + " would follow both " + previous.source
+                            + " and " + result.source + ".";
+                    failPlan(previous, detail);
+                    failPlan(result, detail);
+                    collision = true;
+                    continue;
+                }
                 CliFileResult.CompanionMove companionMove =
                         new CliFileResult.CompanionMove(companionSource, companionTarget);
-                CliFileResult.CompanionMove previous = plannedBySource.putIfAbsent(companionSource, companionMove);
-                if (previous != null) {
-                    errors.add("Companion file is associated with multiple inputs: " + companionSource);
-                    continue;
+                try {
+                    companionMove.plannedSize = Files.size(companionSource);
+                    companionMove.plannedModifiedTime =
+                            Files.getLastModifiedTime(companionSource).toMillis();
+                } catch (IOException exception) {
+                    failPlan(result, "Cannot read companion file " + companionSource + ": " + usefulMessage(exception));
                 }
                 result.companionMoves.add(companionMove);
             }
         }
-        if (!errors.isEmpty()) {
-            throw new CliException(
-                    "Rename preflight failed:" + System.lineSeparator() + String.join(System.lineSeparator(), errors),
-                    CliExitCode.USAGE);
+        return collision;
+    }
+
+    /** Marks a file as failed during planning, keeping any reason it already failed for. */
+    private static void failPlan(CliFileResult result, String detail) {
+        boolean alreadyFailed = result.status == CliFileResult.Status.FAILED && result.message != null;
+        result.status = CliFileResult.Status.FAILED;
+        if (!alreadyFailed) {
+            result.message = detail;
+        } else if (!result.message.contains(detail)) {
+            result.message += " " + detail;
         }
     }
 
-    static void validateDestinations(List<CliFileResult> results) throws CliException {
-        validateDestinations(results, CliApplication::isCaseInsensitiveTarget);
+    /**
+     * Checks every planned destination together. A destination that is already taken fails that file. Returns
+     * whether two files of the batch would end up at the same path; both are failed, naming each other, and the
+     * run must stop before anything is applied.
+     */
+    static boolean validateDestinations(List<CliFileResult> results) {
+        return validateDestinations(results, CliApplication::isCaseInsensitiveTarget);
     }
 
-    static void validateDestinations(List<CliFileResult> results, Predicate<Path> caseInsensitiveTarget)
-            throws CliException {
-        Map<String, Path> sourcesByTarget = new HashMap<>();
+    static boolean validateDestinations(List<CliFileResult> results, Predicate<Path> caseInsensitiveTarget) {
+        Map<String, Claim> claims = new HashMap<>();
         Map<Path, Boolean> caseSensitivityByParent = new HashMap<>();
-        List<String> errors = new ArrayList<>();
+        boolean collision = false;
         for (CliFileResult result : results) {
-            if (result.target != null) {
-                validateDestination(
-                        result.source,
-                        result.target,
-                        caseInsensitiveTarget,
-                        sourcesByTarget,
-                        caseSensitivityByParent,
-                        errors);
+            if (!canApplyMove(result)) {
+                continue;
             }
+            collision |= validateDestination(
+                    result, result.source, result.target, caseInsensitiveTarget, claims, caseSensitivityByParent);
             for (CliFileResult.CompanionMove companionMove : result.companionMoves) {
-                validateDestination(
+                collision |= validateDestination(
+                        result,
                         companionMove.source,
                         companionMove.target,
                         caseInsensitiveTarget,
-                        sourcesByTarget,
-                        caseSensitivityByParent,
-                        errors);
+                        claims,
+                        caseSensitivityByParent);
             }
         }
-        if (!errors.isEmpty()) {
-            throw new CliException(
-                    "Rename preflight failed:" + System.lineSeparator() + String.join(System.lineSeparator(), errors),
-                    CliExitCode.USAGE);
-        }
+        return collision;
     }
 
-    private static void validateDestination(
+    /** A destination path claimed by a source in the plan. */
+    private record Claim(CliFileResult owner, Path source) {}
+
+    private static boolean validateDestination(
+            CliFileResult owner,
             Path source,
             Path target,
             Predicate<Path> caseInsensitiveTarget,
-            Map<String, Path> sourcesByTarget,
-            Map<Path, Boolean> caseSensitivityByParent,
-            List<String> errors) {
+            Map<String, Claim> claims,
+            Map<Path, Boolean> caseSensitivityByParent) {
         if (rulesLeavePathUnchanged(source, target)) {
-            return;
+            return false;
         }
 
         Path parentKey = target.getParent().toAbsolutePath().normalize();
         boolean caseInsensitive =
                 caseSensitivityByParent.computeIfAbsent(parentKey, ignored -> caseInsensitiveTarget.test(target));
         String targetKey = collisionKey(target, caseInsensitive);
-        Path previous = sourcesByTarget.putIfAbsent(targetKey, source);
-        if (previous != null && !previous.equals(source)) {
-            errors.add("Multiple files would become " + target);
+        Claim previous = claims.putIfAbsent(targetKey, new Claim(owner, source));
+        if (previous != null && !previous.source().equals(source)) {
+            String detail = "Multiple files would become " + target + ": " + previous.source() + " and " + source + ".";
+            failPlan(previous.owner(), detail);
+            failPlan(owner, detail);
+            return true;
         }
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            return;
+            return false;
         }
         if (Files.isSymbolicLink(target) || !isCaseOnlyRename(source, target, caseInsensitive)) {
-            errors.add("Destination already exists: " + target);
-            return;
+            failPlan(owner, "Destination already exists: " + target);
+            return false;
         }
         try {
             if (!Files.isSameFile(source, target)) {
-                errors.add("Destination already exists: " + target);
+                failPlan(owner, "Destination already exists: " + target);
             }
         } catch (IOException exception) {
-            errors.add("Cannot inspect destination: " + target);
+            failPlan(owner, "Cannot inspect destination: " + target);
         }
+        return false;
     }
 
     private static boolean isCaseOnlyRename(Path source, Path target, boolean caseInsensitive) {
@@ -869,24 +903,175 @@ public final class CliApplication implements AutoCloseable {
         return null;
     }
 
-    private void applyMoves(List<CliFileResult> results, CliOutput output) {
-        for (CliFileResult result : results) {
-            if (!canApplyMove(result)) {
+    /** A step of the apply phase that acts on one planned file, such as its MyList write. */
+    @FunctionalInterface
+    interface ApplyStep {
+        void apply(CliFileResult result) throws Exception;
+    }
+
+    /**
+     * Applies a validated plan one file at a time, so that a run stopped part way leaves every file either done
+     * or untouched. Each file in {@code applicable} goes through the same order: check that what the plan
+     * assumed still holds, run {@code mylistStep} when one is given, move the file and its companions when the
+     * plan moves it, then write its row. Any other file's row is written as planned.
+     */
+    List<CliFileResult> applyPlan(
+            List<CliFileResult> results, Predicate<CliFileResult> applicable, ApplyStep mylistStep, CliOutput output)
+            throws CliException {
+        long total = results.stream().filter(applicable).count();
+        if (total > 0) {
+            output.notice("Plan validated. Applying " + total + " file" + (total == 1 ? "." : "s."));
+        }
+        int remaining = (int) total;
+        for (int index = 0; index < results.size(); index++) {
+            CliFileResult result = results.get(index);
+            if (!applicable.test(result)) {
+                output.emit(result);
                 continue;
             }
-            try {
-                output.progress("Applying", result.source);
-                boolean moved = !result.source.getParent().equals(result.target.getParent());
-                moveWithCompanions(result);
-                result.applied = true;
-                result.status = moved ? CliFileResult.Status.MOVED : CliFileResult.Status.RENAMED;
-                updateJobPathAfterMove(result.job, result.target);
-                recordPersistenceResult(
-                        result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
-            } catch (Exception exception) {
-                result.status = CliFileResult.Status.FAILED;
-                result.message = usefulMessage(exception);
+            remaining--;
+            boolean moves = canApplyMove(result);
+            String stale = planNoLongerHolds(result, moves);
+            if (stale != null) {
+                // Nothing has been sent to AniDB or moved for this file yet.
+                result.status = CliFileResult.Status.SKIPPED;
+                result.message = stale;
+                output.emit(result);
+                continue;
             }
+            if (mylistStep != null && !applyMylistStep(mylistStep, result, results, index, remaining, applicable)) {
+                output.emit(result);
+                continue;
+            }
+            if (moves) {
+                applyMove(result, output);
+            }
+            output.emit(result);
+        }
+        return results;
+    }
+
+    /**
+     * Runs the MyList step for one file; returns false when it failed and the file must stay where it is. A
+     * connection-level failure stops the run with the results it completed.
+     */
+    private boolean applyMylistStep(
+            ApplyStep step,
+            CliFileResult result,
+            List<CliFileResult> results,
+            int index,
+            int remaining,
+            Predicate<CliFileResult> applicable)
+            throws CliException {
+        try {
+            step.apply(result);
+            return !result.failed();
+        } catch (AniDBException exception) {
+            // Same flood rule as identification: after a ban or a lost connection, every further write would
+            // only extend the ban or sit through its own retries.
+            result.status = CliFileResult.Status.FAILED;
+            result.message = usefulMessage(exception);
+            if (exception.is(AniDBException.ANIDB_UNREACHABLE)) {
+                result.message += " AniDB did not reply, so this MyList change may or may not have been applied.";
+            }
+            throw CliException.stopped(anidbFailure(exception), completedBy(results, index, applicable), remaining);
+        } catch (Exception exception) {
+            result.status = CliFileResult.Status.FAILED;
+            result.message = usefulMessage(exception);
+            return false;
+        }
+    }
+
+    /**
+     * The results to report when the apply phase stops at {@code index}: every file up to it, and the later
+     * files the plan never meant to apply, whose rows are final already.
+     */
+    private static List<CliFileResult> completedBy(
+            List<CliFileResult> results, int index, Predicate<CliFileResult> applicable) {
+        List<CliFileResult> completed = new ArrayList<>(results.subList(0, index + 1));
+        for (CliFileResult later : results.subList(index + 1, results.size())) {
+            if (!applicable.test(later)) {
+                completed.add(later);
+            }
+        }
+        return completed;
+    }
+
+    private void applyMove(CliFileResult result, CliOutput output) {
+        try {
+            boolean moved = !result.source.getParent().equals(result.target.getParent());
+            moveWithCompanions(result);
+            result.applied = true;
+            result.status = moved ? CliFileResult.Status.MOVED : CliFileResult.Status.RENAMED;
+            result.message = null;
+            updateJobPathAfterMove(result.job, result.target);
+            recordPersistenceResult(
+                    result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
+        } catch (FileAlreadyExistsException exception) {
+            // Taken between the check and the move; the move never overwrites.
+            result.status = CliFileResult.Status.FAILED;
+            result.message = "Destination now exists: " + valueOr(exception.getFile(), String.valueOf(result.target));
+        } catch (Exception exception) {
+            result.status = CliFileResult.Status.FAILED;
+            result.message = usefulMessage(exception);
+        }
+    }
+
+    /**
+     * Step 1 of applying a file: whether what the plan assumed still holds. The source and every companion
+     * source must be unchanged in size and modification time, and each planned destination must still be free,
+     * or for a case-only rename still be the source's own directory entry. Returns why not, or null.
+     */
+    static String planNoLongerHolds(CliFileResult result, boolean moves) {
+        Job job = result.job;
+        if (job != null && job.fileModifiedTime > 0) {
+            String changed = changedSincePlan(result.source, job.fileSize, job.fileModifiedTime);
+            if (changed != null) {
+                return changed;
+            }
+        }
+        for (CliFileResult.CompanionMove companionMove : result.companionMoves) {
+            if (companionMove.plannedModifiedTime >= 0) {
+                String changed = changedSincePlan(
+                        companionMove.source, companionMove.plannedSize, companionMove.plannedModifiedTime);
+                if (changed != null) {
+                    return changed;
+                }
+            }
+        }
+        if (!moves) {
+            return null;
+        }
+        if (destinationTaken(result.source, result.target)) {
+            return "Destination now exists: " + result.target;
+        }
+        for (CliFileResult.CompanionMove companionMove : result.companionMoves) {
+            if (destinationTaken(companionMove.source, companionMove.target)) {
+                return "Destination now exists: " + companionMove.target;
+            }
+        }
+        return null;
+    }
+
+    private static String changedSincePlan(Path file, long size, long modifiedTime) {
+        try {
+            if (Files.size(file) == size && Files.getLastModifiedTime(file).toMillis() == modifiedTime) {
+                return null;
+            }
+            return file + " changed since the plan was made; run again to plan it afresh.";
+        } catch (IOException exception) {
+            return file + " can't be read since the plan was made: " + usefulMessage(exception);
+        }
+    }
+
+    private static boolean destinationTaken(Path source, Path target) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        try {
+            return !isCaseOnlyRenameOfOneEntry(source, target);
+        } catch (IOException exception) {
+            return true;
         }
     }
 
@@ -1036,76 +1221,62 @@ public final class CliApplication implements AutoCloseable {
         }
         connection();
         Mylist newEntry = mylistDefaults(overrides);
-        for (int index = 0; index < results.size(); index++) {
-            CliFileResult result = results.get(index);
-            if (!canContinueAfterIdentify(result, false)) {
-                output.emit(result);
-                continue;
-            }
-            try {
-                switch (action) {
-                    case ADD -> {
-                        AniDBFileClient.MylistAddOutcome outcome =
-                                connection.addToMylist(result.job, newEntry, overrides.edit());
-                        if (!outcome.succeeded()) {
-                            throw new IOException(connection.getLastError());
-                        }
-                        result.job.mylistId = outcome.listEntryId();
-                        switch (outcome.result()) {
-                            case CREATED -> result.status = CliFileResult.Status.MYLIST_ADDED;
-                            case EDITED -> {
-                                result.status = CliFileResult.Status.MYLIST_ADDED;
-                                result.message = "Already in MyList; entry updated.";
-                            }
-                            case KEPT -> {
-                                // The user asked only that the file be listed; their entry stays as it was.
-                                result.status = CliFileResult.Status.MYLIST_PRESENT;
-                                result.message = "already listed (kept)";
-                            }
-                            default -> {
-                                // The entry exists but AniDB rejected the edit, so the requested fields
-                                // were not applied; reporting success here would be a lie.
-                                result.status = CliFileResult.Status.FAILED;
-                                result.message = valueOr(
-                                        connection.getLastError(), "Already in MyList; entry could not be updated.");
-                            }
-                        }
-                        recordPersistenceResult(
-                                result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
+        return applyPlan(
+                results,
+                result -> canContinueAfterIdentify(result, false),
+                result -> writeMylist(action, result, newEntry, overrides),
+                output);
+    }
+
+    /** Makes the MyList change {@code action} asks for on one identified file. */
+    private void writeMylist(MylistAction action, CliFileResult result, Mylist newEntry, MylistOverrides overrides)
+            throws IOException, AniDBException {
+        switch (action) {
+            case ADD -> {
+                AniDBFileClient.MylistAddOutcome outcome =
+                        connection.addToMylist(result.job, newEntry, overrides.edit());
+                if (!outcome.succeeded()) {
+                    throw new IOException(connection.getLastError());
+                }
+                result.job.mylistId = outcome.listEntryId();
+                switch (outcome.result()) {
+                    case CREATED -> result.status = CliFileResult.Status.MYLIST_ADDED;
+                    case EDITED -> {
+                        result.status = CliFileResult.Status.MYLIST_ADDED;
+                        result.message = "Already in MyList; entry updated.";
                     }
-                    case REMOVE -> {
-                        if (result.job.mylistId <= 0) {
-                            result.status = CliFileResult.Status.MYLIST_ABSENT;
-                            result.message = "File is not in MyList.";
-                        } else if (connection.removeFromMylist(
-                                result.job.mylistId, result.source.getFileName().toString())) {
-                            result.job.mylistId = 0;
-                            result.status = CliFileResult.Status.MYLIST_REMOVED;
-                            recordPersistenceResult(
-                                    result,
-                                    AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
-                        } else {
-                            throw new IOException(connection.getLastError());
-                        }
+                    case KEPT -> {
+                        // The user asked only that the file be listed; their entry stays as it was.
+                        result.status = CliFileResult.Status.MYLIST_PRESENT;
+                        result.message = "already listed (kept)";
+                    }
+                    default -> {
+                        // The entry exists but AniDB rejected the edit, so the requested fields were not
+                        // applied; reporting success here would be a lie.
+                        result.status = CliFileResult.Status.FAILED;
+                        result.message =
+                                valueOr(connection.getLastError(), "Already in MyList; entry could not be updated.");
                     }
                 }
-            } catch (AniDBException exception) {
-                // Same flood rule as identification: after a ban or a lost connection, every further
-                // write would only extend the ban or sit through its own retries.
-                result.status = CliFileResult.Status.FAILED;
-                result.message = usefulMessage(exception);
-                if (exception.is(AniDBException.ANIDB_UNREACHABLE)) {
-                    result.message += " AniDB did not reply, so this MyList change may or may not have been applied.";
-                }
-                throw CliException.stopped(
-                        anidbFailure(exception), results.subList(0, index + 1), results.size() - index - 1);
-            } catch (Exception exception) {
-                result.status = CliFileResult.Status.FAILED;
-                result.message = usefulMessage(exception);
+                recordPersistenceResult(
+                        result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
             }
-            output.emit(result);
+            case REMOVE -> {
+                if (result.job.mylistId <= 0) {
+                    result.status = CliFileResult.Status.MYLIST_ABSENT;
+                    result.message = "File is not in MyList.";
+                } else if (connection.removeFromMylist(
+                        result.job.mylistId, result.source.getFileName().toString())) {
+                    result.job.mylistId = 0;
+                    result.status = CliFileResult.Status.MYLIST_REMOVED;
+                    recordPersistenceResult(
+                            result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
+                } else {
+                    throw new IOException(connection.getLastError());
+                }
+            }
+            case STATUS -> throw new IllegalArgumentException("mylist status changes nothing");
         }
-        return results;
     }
 
     /**
