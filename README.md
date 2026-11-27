@@ -112,6 +112,8 @@ The main options are:
 - **Hash Functions.** Choose which hashes to calculate. ED2K is required.
 - **Wanted Extensions.** Choose which file types WebAOM processes. The default list includes AVI, OGM, MKV, and MP4.
 
+On the command line, `config keys` lists the settings that `config set NAME VALUE` changes, such as `anidb.delay` or `mylist.storage`, `config show` names the rules in use, and `logout` removes the saved password.
+
 ### File renaming rules
 
 Rules in the **Rules** tab rename and move files based on AniDB metadata.
