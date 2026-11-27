@@ -242,6 +242,28 @@ class CliApplicationRenameCharacterizationTest {
     }
 
     @Test
+    void aCaseOnlyRenameChangesTheSpellingInTheDirectory() throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
+        Job job = identifiedJob(source);
+        when(jobs.add(source.toFile())).thenReturn(job);
+
+        CliFileResult result = application(renameRules("Episode"))
+                .rename(List.of(source), false, true, null, silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.RENAMED, result.status, result.message);
+        assertEquals(tempDirectory.resolve("Episode.mkv"), result.target);
+        try (java.util.stream.Stream<Path> entries = Files.list(tempDirectory)) {
+            assertEquals(
+                    List.of("Episode.mkv"),
+                    entries.map(entry -> entry.getFileName().toString())
+                            .filter(name -> name.endsWith(".mkv"))
+                            .toList());
+        }
+        assertEquals("video", Files.readString(tempDirectory.resolve("Episode.mkv")));
+    }
+
+    @Test
     void unchangedRulesPreserveTheSourceAndExplainTheCurrentResult() throws Exception {
         Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
         Job job = identifiedJob(source);

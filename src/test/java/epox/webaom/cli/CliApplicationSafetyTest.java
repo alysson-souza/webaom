@@ -26,12 +26,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import epox.webaom.AppContext;
 import epox.webaom.Job;
 import epox.webaom.JobCounter;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -141,6 +143,18 @@ class CliApplicationSafetyTest {
         } else {
             assertDoesNotThrow(() -> CliApplication.validateDestinations(results));
         }
+    }
+
+    @Test
+    void aCaseOnlyRenameHasWorkEvenWherePathsCompareWithoutCase() {
+        // Windows compares paths without case; these proxies do the same on any platform.
+        Path source = comparedWithoutCase(temporaryDirectory.resolve("episode.mkv"));
+        Path target = comparedWithoutCase(temporaryDirectory.resolve("Episode.mkv"));
+        assertEquals(source, target);
+
+        assertFalse(CliApplication.rulesLeavePathUnchanged(source, target));
+        assertTrue(CliApplication.rulesLeavePathUnchanged(
+                source, comparedWithoutCase(temporaryDirectory.resolve("episode.mkv"))));
     }
 
     @Test
@@ -355,6 +369,21 @@ class CliApplicationSafetyTest {
         result.target = target.toAbsolutePath();
         result.status = CliFileResult.Status.RENAME_PLANNED;
         return result;
+    }
+
+    private static Path comparedWithoutCase(Path path) {
+        return (Path) Proxy.newProxyInstance(
+                Path.class.getClassLoader(), new Class<?>[] {Path.class}, (proxy, method, arguments) -> {
+                    return switch (method.getName()) {
+                        case "equals" ->
+                            arguments[0] instanceof Path other
+                                    && path.toString().equalsIgnoreCase(other.toString());
+                        case "hashCode" ->
+                            path.toString().toLowerCase(Locale.ROOT).hashCode();
+                        case "toString" -> path.toString();
+                        default -> method.invoke(path, arguments);
+                    };
+                });
     }
 
     private static void createSymbolicLinkOrSkip(Path link, Path target) {

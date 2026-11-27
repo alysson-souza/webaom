@@ -581,7 +581,7 @@ public final class CliApplication implements AutoCloseable {
                 }
                 result.target = target;
                 boolean moved = !result.source.getParent().equals(target.getParent());
-                if (result.source.equals(target)) {
+                if (rulesLeavePathUnchanged(result.source, target)) {
                     result.status = CliFileResult.Status.UNCHANGED;
                     result.message = "Rules leave the path unchanged.";
                 } else if (moved && !includeMoveRules) {
@@ -613,6 +613,14 @@ public final class CliApplication implements AutoCloseable {
         return results;
     }
 
+    /**
+     * Whether the rules leave the path spelled exactly as it is. {@link Path#equals} ignores case on Windows,
+     * so it would report a case-only rename such as {@code episode.mkv} to {@code Episode.mkv} as no change.
+     */
+    static boolean rulesLeavePathUnchanged(Path source, Path target) {
+        return source.toString().equals(target.toString());
+    }
+
     static void planCompanionMoves(List<CliFileResult> results, Set<String> mediaExtensions) throws CliException {
         Set<Path> primarySources = new HashSet<>();
         for (CliFileResult result : results) {
@@ -623,7 +631,7 @@ public final class CliApplication implements AutoCloseable {
         List<String> errors = new ArrayList<>();
         for (CliFileResult result : results) {
             if (result.target == null
-                    || result.source.equals(result.target)
+                    || rulesLeavePathUnchanged(result.source, result.target)
                     || (result.status != CliFileResult.Status.RENAME_PLANNED
                             && result.status != CliFileResult.Status.MOVE_PLANNED)) {
                 continue;
@@ -657,7 +665,7 @@ public final class CliApplication implements AutoCloseable {
                         .resolveSibling(companionTargetName)
                         .toAbsolutePath()
                         .normalize();
-                if (companionSource.equals(companionTarget)) {
+                if (rulesLeavePathUnchanged(companionSource, companionTarget)) {
                     continue;
                 }
 
@@ -721,7 +729,7 @@ public final class CliApplication implements AutoCloseable {
             Map<String, Path> sourcesByTarget,
             Map<Path, Boolean> caseSensitivityByParent,
             List<String> errors) {
-        if (source.equals(target)) {
+        if (rulesLeavePathUnchanged(source, target)) {
             return;
         }
 
@@ -891,7 +899,11 @@ public final class CliApplication implements AutoCloseable {
         FileStore sourceStore = Files.getFileStore(source.toAbsolutePath().getParent());
         FileStore targetStore = Files.getFileStore(target.getParent());
         if (sourceStore.equals(targetStore)) {
-            Files.move(source, target);
+            if (isCaseOnlyRenameOfOneEntry(source, target)) {
+                renameCaseOnly(source, target);
+            } else {
+                Files.move(source, target);
+            }
             return;
         }
 
@@ -920,6 +932,42 @@ public final class CliApplication implements AutoCloseable {
             }
         } finally {
             Files.deleteIfExists(temporary);
+        }
+    }
+
+    /**
+     * Whether {@code target} differs from {@code source} only in case and names the same directory entry, as
+     * on a case-insensitive filesystem. {@link Files#move} treats such a pair as one file and does nothing.
+     */
+    private static boolean isCaseOnlyRenameOfOneEntry(Path source, Path target) throws IOException {
+        String sourcePath = source.toAbsolutePath().normalize().toString();
+        String targetPath = target.toAbsolutePath().normalize().toString();
+        return !sourcePath.equals(targetPath)
+                && sourcePath.equalsIgnoreCase(targetPath)
+                && Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                && Files.isSameFile(source, target);
+    }
+
+    /**
+     * Renames through a temporary name so the new spelling is written, then checks that the directory lists
+     * it before the rename is reported as done.
+     */
+    static void renameCaseOnly(Path source, Path target) throws IOException {
+        Path temporary = source.resolveSibling(".webaom-" + UUID.randomUUID() + ".part");
+        Files.move(source, temporary);
+        try {
+            Files.move(temporary, target);
+        } catch (IOException moveFailure) {
+            try {
+                Files.move(temporary, source);
+            } catch (IOException rollbackFailure) {
+                moveFailure.addSuppressed(rollbackFailure);
+            }
+            throw moveFailure;
+        }
+        String name = target.getFileName().toString();
+        if (!hasExactEntry(target.toAbsolutePath().getParent(), name)) {
+            throw new IOException("The folder does not list " + name + " after the rename; check the file's name.");
         }
     }
 
