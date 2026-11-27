@@ -305,15 +305,29 @@ public final class Cli implements Callable<Integer> {
      * usage error, like any other named path that doesn't exist.
      */
     private String readInput(String source) throws CliException {
-        try {
-            if ("-".equals(source)) {
-                return new String(standardInput.readAllBytes(), StandardCharsets.UTF_8);
+        if (!"-".equals(source)) {
+            try {
+                return readFile(Path.of(source));
+            } catch (java.nio.file.InvalidPathException exception) {
+                throw new CliException(
+                        "Can't read " + source + ": " + usefulMessage(exception), CliExitCode.USAGE, exception);
             }
-            return Files.readString(Path.of(source), StandardCharsets.UTF_8);
-        } catch (IOException | java.nio.file.InvalidPathException exception) {
-            String name = "-".equals(source) ? "standard input" : source;
+        }
+        try {
+            return new String(standardInput.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException exception) {
             throw new CliException(
-                    "Can't read " + name + ": " + usefulMessage(exception), CliExitCode.USAGE, exception);
+                    "Can't read standard input: " + usefulMessage(exception), CliExitCode.USAGE, exception);
+        }
+    }
+
+    /** Reads a named file whole. A file that can't be read is a usage error. */
+    private static String readFile(Path file) throws CliException {
+        try {
+            return Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            throw new CliException(
+                    "Can't read " + file + ": " + usefulMessage(exception), CliExitCode.USAGE, exception);
         }
     }
 
@@ -516,7 +530,7 @@ public final class Cli implements Callable<Integer> {
             CliOutput output = root.output(spec);
             RuleDocument override = null;
             if (rulesFile != null) {
-                override = RuleDocument.parse(Files.readString(rulesFile, StandardCharsets.UTF_8));
+                override = RuleDocument.parse(readFile(rulesFile));
             }
             try (CliApplication application = root.open(true)) {
                 RuleDocument rules = override;
@@ -760,7 +774,7 @@ public final class Cli implements Callable<Integer> {
             Cli root = root();
             CliOutput output = root.output(spec);
             if (rulesFile != null) {
-                RuleDocument.parse(Files.readString(rulesFile, StandardCharsets.UTF_8));
+                RuleDocument.parse(readFile(rulesFile));
             } else {
                 try (CliApplication application = root.open(false)) {
                     RuleDocument.parse(

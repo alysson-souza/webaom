@@ -56,6 +56,17 @@ class CliCommandValidationCharacterizationTest {
     }
 
     @Test
+    void aNamedRulesFileThatDoesNotExistIsAUsageError() {
+        Invocation rename = invoke("rename", "--rules", "no-such-rules.txt", "not-opened.mkv");
+        Invocation check = invoke("rules", "check", "no-such-rules.txt");
+
+        assertEquals(2, rename.exitCode());
+        assertTrue(rename.err().contains("no-such-rules.txt"));
+        assertEquals(2, check.exitCode());
+        assertTrue(check.err().contains("no-such-rules.txt"));
+    }
+
+    @Test
     void invalidFileFormatAndMylistStateAreRejectedBeforeAnyIo() {
         Invocation format = invoke("hash", "--format", "yaml", "not-opened.mkv");
         Invocation state = invoke("mylist", "add", "--state", "floppy", "not-opened.mkv");
