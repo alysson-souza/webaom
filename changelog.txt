@@ -41,6 +41,7 @@ Unreleased:
 *Command line: new `logout` command removes your saved AniDB password and API key, and turns off "store password" in the desktop app. Your username is kept.
 *Command line: `config show` names the rules in use, such as `rename: default template | move: none` or `rename: custom (5 lines)`, so on a new computer you can see whether your own rules are set up before the first rename.
 *Command line: change settings without the desktop app. `config keys` lists the settings you can change, with their current values, `config get NAME` prints one, and `config set NAME VALUE` changes one, for example `config set anidb.delay 5` or `config set mylist.storage NAS`. Values are checked before they are saved: the delay between AniDB requests can't go below 4 seconds, and unknown settings are refused.
+*The command line is easier to reach after installing: the Windows installer adds `webaom-cli` to `PATH`, and the Debian package adds a `webaom` command. On macOS, the README shows how to link `webaom` once. Help hints then name `webaom` instead of the full path.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

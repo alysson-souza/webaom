@@ -19,10 +19,12 @@ package epox.webaom.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class LaunchedCommandTest {
     private static final Path HOME = Path.of("/home/alex");
@@ -67,6 +69,32 @@ class LaunchedCommandTest {
         Map<String, String> environment = Map.of("PATH", "/usr/local/bin" + File.pathSeparator + "/opt/webaom/bin");
 
         assertEquals("WebAOM", LaunchedCommand.resolve(environment, "/opt/webaom/bin/WebAOM", null, HOME));
+    }
+
+    @Test
+    void aWebaomLinkOnPathToTheLauncherIsNamedWebaom(@TempDir Path temporaryDirectory) throws Exception {
+        Path launcher = Files.writeString(
+                Files.createDirectories(temporaryDirectory.resolve("opt/webaom/bin"))
+                        .resolve("WebAOM"),
+                "");
+        Path bin = Files.createDirectories(temporaryDirectory.resolve("usr/bin"));
+        Files.createSymbolicLink(bin.resolve("webaom"), launcher);
+        Map<String, String> environment = Map.of("PATH", bin.toString());
+
+        assertEquals("webaom", LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
+    }
+
+    @Test
+    void aWebaomOnPathThatIsAnotherProgramIsNotUsed(@TempDir Path temporaryDirectory) throws Exception {
+        Path launcher = Files.writeString(
+                Files.createDirectories(temporaryDirectory.resolve("opt/webaom/bin"))
+                        .resolve("WebAOM"),
+                "");
+        Path bin = Files.createDirectories(temporaryDirectory.resolve("usr/bin"));
+        Files.writeString(bin.resolve("webaom"), "#!/bin/sh\n");
+        Map<String, String> environment = Map.of("PATH", bin.toString());
+
+        assertEquals(launcher.toString(), LaunchedCommand.resolve(environment, launcher.toString(), null, HOME));
     }
 
     @Test

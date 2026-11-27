@@ -64,23 +64,21 @@ mapped drive or mounted folder and drag files from that local path.
 
 The CLI uses the desktop application's configuration, database, AniDB credentials, file extensions, and rules.
 
-### Running the CLI
+| Package        | Command                                          |
+| -------------- | ------------------------------------------------ |
+| Windows        | `webaom-cli`                                     |
+| macOS          | `/Applications/WebAOM.app/Contents/MacOS/WebAOM` |
+| Linux (Debian) | `webaom`                                         |
+| Linux AppImage | `./WebAOM-2.6.0-x86_64.AppImage`                 |
+| JAR            | `java -jar webaom-2.6.0-lite.jar`                |
 
-Every package includes the CLI. The packages don't add it to `PATH`, so run it by its full path:
-
-| Package        | Command                                                 |
-| -------------- | ------------------------------------------------------- |
-| Windows        | `"C:\Program Files\WebAOM\webaom-cli.exe" --help`       |
-| macOS          | `/Applications/WebAOM.app/Contents/MacOS/WebAOM --help` |
-| Linux (Debian) | `/opt/webaom/bin/WebAOM --help`                         |
-| Linux AppImage | `./WebAOM-2.6.0-x86_64.AppImage --help`                 |
-| JAR            | `java -jar webaom-2.6.0-lite.jar --help`                |
-
-- **Windows.** Use `webaom-cli.exe` from Command Prompt or PowerShell. `WebAOM.exe` in the same folder is the desktop app and shows no command output. In PowerShell, put `&` before the quoted path. If you picked another folder during installation, use that folder instead.
+- **Windows.** The installer adds its folder to `PATH`, so `webaom-cli` works in a new Command Prompt or PowerShell window. `WebAOM.exe` in the same folder is the desktop app and shows no command output.
+- **macOS.** To type `webaom` instead of the full path, link it once: `sudo ln -s /Applications/WebAOM.app/Contents/MacOS/WebAOM /usr/local/bin/webaom`.
+- **Debian.** The package installs `/usr/bin/webaom`.
 - **AppImage.** Make the file executable first with `chmod +x WebAOM-2.6.0-x86_64.AppImage`.
 - **JAR.** Use the lite JAR with SQLite or the full JAR with PostgreSQL or MySQL.
 
-Started without arguments, the JAR, the AppImage and the Debian launcher open the desktop app. On a computer with no display, such as a NAS over SSH, they print the CLI help instead.
+`webaom-cli` without arguments prints the CLI help. Started without arguments, the JAR, the AppImage and `webaom` on Linux open the desktop app; on a computer with no display, such as a NAS over SSH, they print the CLI help instead.
 
 ### Command-line quick start
 

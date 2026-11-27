@@ -17,6 +17,7 @@
 package epox.webaom.cli;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,8 +26,9 @@ import java.util.Map;
 
 /**
  * The command the user typed to start WebAOM, for usage hints and rerun lines: {@code webaom-cli} from the
- * Windows console launcher, the AppImage's own path, {@code java -jar webaom-<version>-lite.jar} from the JAR,
- * and {@code webaom} when none of these can be told.
+ * Windows console launcher, {@code webaom} when that command on {@code PATH} is the launcher, the AppImage's own
+ * path, {@code java -jar webaom-<version>-lite.jar} from the JAR, and {@code webaom} when none of these can be
+ * told.
  */
 public final class LaunchedCommand {
     static final String FALLBACK = "webaom";
@@ -98,10 +100,40 @@ public final class LaunchedCommand {
             // Windows users run the console launcher by name; cmd and PowerShell add the extension.
             return name.substring(0, name.length() - ".exe".length());
         }
+        // The .deb installs /usr/bin/webaom, and macOS users are told to link one, pointing at this launcher.
+        if (linkedOnPath(environment.get("PATH"), launcher)) {
+            return FALLBACK;
+        }
         if (onPath(environment.get("PATH"), launcher.getParent())) {
             return name;
         }
         return quote(launcher.toString());
+    }
+
+    /** Whether a {@code webaom} command on {@code searchPath} is this launcher, under a link or otherwise. */
+    private static boolean linkedOnPath(String searchPath, Path launcher) {
+        if (searchPath == null) {
+            return false;
+        }
+        Path target;
+        try {
+            target = launcher.toRealPath();
+        } catch (IOException | RuntimeException exception) {
+            return false;
+        }
+        for (String entry : searchPath.split(File.pathSeparator)) {
+            if (entry.isBlank()) {
+                continue;
+            }
+            try {
+                if (Path.of(entry).resolve(FALLBACK).toRealPath().equals(target)) {
+                    return true;
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // No such command in this entry, or one this platform cannot parse.
+            }
+        }
+        return false;
     }
 
     private static boolean onPath(String searchPath, Path directory) {
