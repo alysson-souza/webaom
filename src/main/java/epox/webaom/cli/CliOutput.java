@@ -17,10 +17,12 @@
 package epox.webaom.cli;
 
 import epox.util.StringUtilities;
+import epox.webaom.Job;
 import epox.webaom.data.AniDBFile;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -328,6 +330,170 @@ public final class CliOutput {
         });
     }
 
+    /**
+     * Writes one stored job of {@code jobs list}: its ID, state and stored path on one line in a table, the
+     * identification in brief in JSON.
+     */
+    void printJobRow(Job job) {
+        StoredJobs.State state = StoredJobs.state(job);
+        boolean missing = StoredJobs.missing(job);
+        emitRecord(
+                () -> {
+                    out.println(style.text(StoredJobs.id(job)) + "  " + jobState(state, missing, true) + "  "
+                            + style.path(job.currentFile.toPath()));
+                    out.flush();
+                },
+                json -> {
+                    writeJobHeader(json, job, state, missing);
+                    if (state == StoredJobs.State.IDENTIFIED) {
+                        AniDBFile file = job.anidbFile;
+                        json.number("fileId", file.getFileId());
+                        json.optionalString("anime", title(file));
+                        if (file.getEpisode() != null) {
+                            json.optionalString("episode", file.getEpisode().num);
+                        }
+                        json.optionalString("group", group(file));
+                    }
+                });
+    }
+
+    /**
+     * Writes everything stored for one job, as the desktop app's info pane shows it: the file, its hashes, its
+     * MyList entry, the anime, episode and group, and their AniDB links. JSON gives the whole record.
+     */
+    void printJob(Job job) {
+        StoredJobs.State state = StoredJobs.state(job);
+        boolean missing = StoredJobs.missing(job);
+        CliIdentification identification = CliIdentification.from(job);
+        Map<FileHasher.Algorithm, String> hashes = storedHashes(job);
+        String mylistUrl = identification == null ? null : mylistUrl(job);
+        emitRecord(
+                () -> {
+                    out.println(style.path(job.currentFile.toPath()));
+                    printSection("Job");
+                    printMetadataValue("ID", StoredJobs.id(job));
+                    printRenderedValue(
+                            "Status", jobState(state, missing, false) + style.detail(" (" + job.getStatusText() + ")"));
+                    printMetadataValue("Original name", job.originalName);
+                    printMetadataValue("Size", StringUtilities.sbyte(job.fileSize) + " (" + job.fileSize + " bytes)");
+                    if (identification != null && job.mylistId <= 0) {
+                        // An entry's ID is under File, with the anime and episode it belongs to.
+                        printMetadataValue("MyList", "not in MyList when last seen");
+                    }
+                    printSection("Local Hashes");
+                    printHashes(hashes);
+                    if (identification != null) {
+                        printMetadataSections(identification);
+                        printAniDBHashes(identification.file());
+                        printSection("AniDB Links");
+                        printLink("Anime", identification.anime().url());
+                        printLink("Episode", identification.episode().url());
+                        printLink("File", identification.file().url());
+                        printLink("Group", identification.group().url());
+                        printLink("MyList", mylistUrl);
+                    }
+                    out.println();
+                    out.flush();
+                },
+                json -> {
+                    writeJobHeader(json, job, state, missing);
+                    json.string("statusText", job.getStatusText());
+                    json.optionalString("originalName", job.originalName);
+                    if (job.mylistId > 0) {
+                        json.number("mylistId", job.mylistId);
+                    }
+                    json.object("hashes", object -> {
+                        for (FileHasher.Algorithm algorithm : FileHasher.Algorithm.values()) {
+                            object.optionalString(algorithm.name().toLowerCase(Locale.ROOT), hashes.get(algorithm));
+                        }
+                    });
+                    if (identification != null) {
+                        json.object("anidb", anidb -> writeIdentification(anidb, identification));
+                        json.optionalString("mylistUrl", mylistUrl);
+                    }
+                });
+    }
+
+    /** Writes what {@code jobs forget} did with one argument; {@code failure} is null when the job was forgotten. */
+    void printForgotten(String reference, Job job, String failure) {
+        emitRecord(
+                () -> {
+                    if (failure == null) {
+                        out.println(style.success("Forgot") + " " + style.path(job.currentFile.toPath()) + " "
+                                + style.detail("(" + StoredJobs.id(job) + ")"));
+                        out.flush();
+                    } else {
+                        error(failure);
+                    }
+                },
+                json -> {
+                    json.string("argument", reference);
+                    if (job != null) {
+                        json.string("id", StoredJobs.id(job));
+                        json.string("path", job.currentFile.toString());
+                    }
+                    json.bool("forgotten", failure == null);
+                    if (failure != null) {
+                        json.string("message", failure);
+                    }
+                });
+    }
+
+    /** The state, then "missing" when the file is gone; in columns of fixed width when {@code aligned}. */
+    private String jobState(StoredJobs.State state, boolean missing, boolean aligned) {
+        String label = aligned ? String.format(Locale.ROOT, "%-10s", state.label()) : state.label();
+        String rendered =
+                switch (state) {
+                    case IDENTIFIED -> style.success(label);
+                    case UNKNOWN, FAILED -> style.error(label);
+                    case PENDING -> style.text(label);
+                };
+        if (missing) {
+            return rendered + (aligned ? "  " : " ") + style.warning("missing");
+        }
+        return aligned ? rendered + "         " : rendered;
+    }
+
+    private static void writeJobHeader(JsonObject json, Job job, StoredJobs.State state, boolean missing) {
+        json.string("id", StoredJobs.id(job));
+        json.string("path", job.currentFile.toString());
+        json.string("status", state.label());
+        json.bool("missing", missing);
+        json.number("sizeBytes", job.fileSize);
+    }
+
+    private static Map<FileHasher.Algorithm, String> storedHashes(Job job) {
+        Map<FileHasher.Algorithm, String> hashes = new EnumMap<>(FileHasher.Algorithm.class);
+        putHash(hashes, FileHasher.Algorithm.ED2K, job.ed2kHash);
+        putHash(hashes, FileHasher.Algorithm.CRC32, job.crc32Hash);
+        putHash(hashes, FileHasher.Algorithm.MD5, job.md5Hash);
+        putHash(hashes, FileHasher.Algorithm.SHA1, job.sha1Hash);
+        putHash(hashes, FileHasher.Algorithm.TTH, job.tthHash);
+        return hashes;
+    }
+
+    private static void putHash(
+            Map<FileHasher.Algorithm, String> hashes, FileHasher.Algorithm algorithm, String value) {
+        if (value != null && !value.isBlank()) {
+            hashes.put(algorithm, value);
+        }
+    }
+
+    private static String mylistUrl(Job job) {
+        try {
+            return job.anidbFile.getMylistEditUrl(job.mylistId);
+        } catch (RuntimeException exception) {
+            // Without the anime's title AniDB's MyList page can't be addressed; the other links still stand.
+            return null;
+        }
+    }
+
+    private void printLink(String label, String url) {
+        if (url != null) {
+            printRenderedValue(label, style.webLink(url, url));
+        }
+    }
+
     /** Whether data goes to stdout as a table, rather than as JSON or JSONL. */
     public boolean isTable() {
         return format == Format.TABLE;
@@ -470,7 +636,20 @@ public final class CliOutput {
     private void printIdentification(CliFileResult result, CliIdentification identification) {
         out.println(style.path(result.source));
         out.println(style.label("  Status:") + "  " + style.status(result.status));
+        printMetadataSections(identification);
+        if (!result.hashes.isEmpty()) {
+            printSection("Local Hashes");
+            printHashes(result.hashes);
+        }
+        printAniDBHashes(identification.file());
+        if (result.message != null) {
+            printRenderedValue("Detail", style.detail(result.message));
+        }
+        out.println();
+    }
 
+    /** The file, anime, episode and group AniDB reported, a section each. */
+    private void printMetadataSections(CliIdentification identification) {
         CliIdentification.FileMetadata file = identification.file();
         printSection("File");
         printLinkedValue("File ID", file.id(), file.url());
@@ -531,11 +710,9 @@ public final class CliOutput {
             printMetadataValue("Name", group.name());
             printMetadataValue("Short name", group.shortName());
         }
+    }
 
-        if (!result.hashes.isEmpty()) {
-            printSection("Local Hashes");
-            printHashes(result.hashes);
-        }
+    private void printAniDBHashes(CliIdentification.FileMetadata file) {
         if (!file.hashes().isEmpty()) {
             printSection("AniDB Hashes");
             printMetadataValue("ED2K", file.hashes().ed2k());
@@ -543,10 +720,6 @@ public final class CliOutput {
             printMetadataValue("MD5", file.hashes().md5());
             printMetadataValue("SHA-1", file.hashes().sha1());
         }
-        if (result.message != null) {
-            printRenderedValue("Detail", style.detail(result.message));
-        }
-        out.println();
     }
 
     private void printSection(String title) {

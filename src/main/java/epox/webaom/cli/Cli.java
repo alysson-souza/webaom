@@ -22,6 +22,7 @@ import static epox.webaom.cli.CliText.valueOr;
 
 import epox.util.UserPass;
 import epox.webaom.AppContext;
+import epox.webaom.Job;
 import epox.webaom.Options;
 import epox.webaom.cli.CliApplication.MylistAction;
 import epox.webaom.cli.CliApplication.MylistOverrides;
@@ -41,6 +42,8 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
@@ -62,6 +65,7 @@ import picocli.CommandLine.Spec;
             Cli.RenameCommand.class,
             Cli.HashCommand.class,
             Cli.MylistCommand.class,
+            Cli.JobsCommand.class,
             Cli.RulesCommand.class,
             Cli.ConfigCommand.class,
             Cli.LoginCommand.class,
@@ -1074,6 +1078,138 @@ public final class Cli implements Callable<Integer> {
         /** The state's number in AniDB's API and in the configuration. */
         int apiValue() {
             return apiValue;
+        }
+    }
+
+    @Command(
+            name = "jobs",
+            description = "List, inspect and forget the files in the desktop app's Jobs list. Only WebAOM's "
+                    + "database is read: AniDB is never contacted and no file is touched.",
+            mixinStandardHelpOptions = true,
+            subcommands = {JobsListCommand.class, JobsShowCommand.class, JobsForgetCommand.class})
+    static final class JobsCommand implements Callable<Integer> {
+        @Spec
+        private CommandSpec spec;
+
+        @Override
+        public Integer call() {
+            spec.commandLine().usage(spec.commandLine().getOut());
+            return 0;
+        }
+    }
+
+    @Command(
+            name = "list",
+            description = "Print each stored job's ID, status and stored path. JSON gives one object per job.",
+            mixinStandardHelpOptions = true)
+    static final class JobsListCommand extends DataCommand {
+        @Option(
+                names = "--status",
+                paramLabel = "STATUS",
+                description = "Only jobs with this status: ${COMPLETION-CANDIDATES}.")
+        private StoredJobs.State status;
+
+        @Option(
+                names = "--anime",
+                paramLabel = "REGEX",
+                description =
+                        "Only jobs whose anime has a romaji, kanji or English title REGEX matches, ignoring " + "case.")
+        private String anime;
+
+        @Option(names = "--missing", description = "Only jobs whose file is no longer at its stored path.")
+        private boolean missing;
+
+        @Override
+        public Integer call() throws Exception {
+            Pattern animePattern = animePattern();
+            Cli root = root();
+            try (CliApplication application = root.open(true)) {
+                CliOutput output = root.output(spec);
+                for (Job job : StoredJobs.read().all()) {
+                    if ((status == null || StoredJobs.state(job) == status)
+                            && (animePattern == null || StoredJobs.animeMatches(job, animePattern))
+                            && (!missing || StoredJobs.missing(job))) {
+                        output.printJobRow(job);
+                    }
+                }
+                output.finishRecords();
+                return 0;
+            }
+        }
+
+        private Pattern animePattern() {
+            if (anime == null) {
+                return null;
+            }
+            try {
+                return Pattern.compile(anime, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            } catch (PatternSyntaxException exception) {
+                throw new CommandLine.ParameterException(
+                        spec.commandLine(), "Invalid --anime pattern: " + exception.getDescription() + ".");
+            }
+        }
+    }
+
+    @Command(
+            name = "show",
+            description = "Print what the desktop app's info pane shows for one stored job: anime, episode, group, "
+                    + "hashes, AniDB IDs, the MyList entry and AniDB links. JSON gives the full record.",
+            mixinStandardHelpOptions = true)
+    static final class JobsShowCommand extends DataCommand {
+        @Parameters(
+                paramLabel = "PATH|ID",
+                description = "A path as stored, even if the file is gone, or a job ID from 'jobs list' (at least "
+                        + StoredJobs.MINIMUM_ID_PREFIX + " characters of it).")
+        private String reference;
+
+        @Override
+        public Integer call() throws Exception {
+            Cli root = root();
+            try (CliApplication application = root.open(true)) {
+                CliOutput output = root.output(spec);
+                output.printJob(StoredJobs.read().find(reference));
+                output.finishRecords();
+                return 0;
+            }
+        }
+    }
+
+    @Command(
+            name = "forget",
+            description = "Remove jobs from the Jobs list, as the desktop app's \"Remove from Jobs\" does. The files "
+                    + "and their MyList entries are left as they are.",
+            mixinStandardHelpOptions = true)
+    static final class JobsForgetCommand extends DataCommand {
+        @Parameters(
+                arity = "1..*",
+                paramLabel = "PATH|ID",
+                description = "Paths as stored, even if the files are gone, or job IDs from 'jobs list'.")
+        private List<String> references = List.of();
+
+        @Override
+        public Integer call() throws Exception {
+            Cli root = root();
+            try (CliApplication application = root.open(true)) {
+                CliOutput output = root.output(spec);
+                StoredJobs stored = StoredJobs.read();
+                boolean failed = false;
+                for (String reference : references) {
+                    Job job = null;
+                    String failure;
+                    try {
+                        job = stored.find(reference);
+                        failure = StoredJobs.forget(job)
+                                ? null
+                                : "Could not update the WebAOM database for " + reference + ".";
+                    } catch (CliException exception) {
+                        failure = exception.getMessage();
+                    }
+                    failed |= failure != null;
+                    output.printForgotten(reference, job, failure);
+                }
+                output.finishRecords();
+                return failed ? CliExitCode.FAILED : CliExitCode.OK;
+            }
         }
     }
 

@@ -688,23 +688,31 @@ public abstract class DatabaseManager {
         log("Loaded " + loaded.size() + " jobs from database");
     }
 
+    /**
+     * Reads every job the desktop app's Jobs list holds, whatever its status, oldest first, without loading them
+     * into {@link AppContext#jobs} or reconnecting remote files. Returns null when the database cannot be queried.
+     */
+    public List<Job> readListedJobs() {
+        return readJobs(SQL_JOB_QUERY + " and j.jobs_visible<>0 ORDER BY j.time");
+    }
+
     /** Reads the saved jobs, or returns null when the database cannot be queried. */
-    private synchronized List<Job> readJobs() {
+    private List<Job> readJobs() {
+        log("Loading jobs from database (loadAllJobs=" + loadAllJobs + ")...");
+        return readJobs(
+                loadAllJobs
+                        ? SQL_JOB_QUERY + " ORDER BY j.time"
+                        : SQL_JOB_QUERY + " and (j.status!=" + Job.FINISHED + " or j.alt_visible<>0) ORDER BY j.time");
+    }
+
+    private synchronized List<Job> readJobs(String sql) {
         if (!isInitialized) {
             log("getJobs() called but database not initialized");
             return null;
         }
         List<Job> loaded = new ArrayList<>();
         try {
-            log("Loading jobs from database (loadAllJobs=" + loadAllJobs + ")...");
-            ResultSet rs;
-            if (loadAllJobs) {
-                rs = query(SQL_JOB_QUERY + " ORDER BY j.time", false);
-            } else {
-                rs = query(
-                        SQL_JOB_QUERY + " and (j.status!=" + Job.FINISHED + " or j.alt_visible<>0) ORDER BY j.time",
-                        false);
-            }
+            ResultSet rs = query(sql, false);
 
             if (rs == null) {
                 log("Job query returned null ResultSet");
