@@ -195,20 +195,23 @@ class RulesCharacterizationTest {
     }
 
     @Test
-    void apply_sanitizesIllegalCharactersAndPreservesDirectorySeparators() {
+    void apply_replacesIllegalCharactersIncludingColonsAndKeepsSlashesAsDirectorySeparators() {
         rules.setRenameRules("DO SET 'bad`name:?*'");
         rules.setMoveRules("DO SET './Season: 1'");
 
         File result = rules.apply(job);
 
-        // TODO: Review why the default illegal-character rules preserve colons in final filenames,
-        // and why forward-slash move rules lose their directory semantics on Windows.
-        assertEquals("bad'name:.mkv", result.getName());
-        if (File.separatorChar == '\\') {
-            assertEquals(".Season: 1", result.getParent());
-        } else {
-            assertEquals(tempDir.resolve("Anime Show/Season: 1").toFile(), result.getParentFile());
-        }
+        assertEquals("bad'name.mkv", result.getName());
+        assertEquals(tempDir.resolve("Anime Show").resolve("Season 1").toFile(), result.getParentFile());
+    }
+
+    @Test
+    void apply_keepsTheDriveLetterColonOfAnAbsoluteMovePath() {
+        rules.setMoveRules("DO SET 'D:/Anime/%ann'");
+
+        File result = rules.apply(job);
+
+        assertEquals("D:" + File.separator + "Anime" + File.separator + "Cowboy Bebop", result.getParent());
     }
 
     @Test

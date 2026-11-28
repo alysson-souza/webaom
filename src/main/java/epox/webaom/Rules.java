@@ -404,7 +404,7 @@ public class Rules {
             tagValueMap = null;
 
             if (moveResult != null) {
-                String movePath = finalizeFilename(job, moveResult);
+                String movePath = finalizeFilename(job, moveResult, true);
                 if (movePath.startsWith("." + File.separator)) {
                     path += movePath.substring(1);
                 } else {
@@ -412,7 +412,7 @@ public class Rules {
                 }
             }
             if (renameResult != null) {
-                name = finalizeFilename(job, renameResult) + "." + job.getExtension();
+                name = finalizeFilename(job, renameResult, false) + "." + job.getExtension();
             }
         } else {
             return null;
@@ -689,8 +689,16 @@ public class Rules {
         }
     }
 
-    private String finalizeFilename(Job job, String filename) {
-        filename = filename.replace(File.separatorChar, '\1').replace(':', '\2');
+    private String finalizeFilename(Job job, String filename, boolean allowDriveLetter) {
+        // Separators typed in the rule survive the replacements below, which only clean tag values. '/' separates
+        // directories on every platform; the only colon a path may keep is a drive letter's.
+        filename = filename.replace('/', '\1').replace(File.separatorChar, '\1');
+        if (allowDriveLetter
+                && filename.length() > 1
+                && Character.isLetter(filename.charAt(0))
+                && filename.charAt(1) == ':') {
+            filename = filename.charAt(0) + "\2" + filename.substring(2);
+        }
         filename = applyTruncation(job.convert(filename));
         filename = applyReplacements(filename, illegalCharReplacements);
         filename = filename.replace('\1', File.separatorChar).replace('\2', ':');

@@ -48,6 +48,7 @@ Unreleased:
 *Desktop app: files identified in an earlier session load their anime details again, which renaming and the file's details need.
 *Desktop app: a file that could not be added to MyList is marked failed so it can be added again, instead of being moved and shown as finished.
 *Rename and move rules: text inside TRUNCATE<...> keeps its upper and lower case instead of being turned into capitals, and old tags such as %year and %type work as soon as you apply or pass the rules, not only after a restart.
+*Rename and move rules: a colon you type in a rule is now removed like the other characters that aren't allowed in filenames, except for a drive letter such as D: at the start of a move path. On Windows, / in a move rule now creates folders, as it already did elsewhere.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
