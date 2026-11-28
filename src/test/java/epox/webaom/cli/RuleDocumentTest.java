@@ -128,6 +128,21 @@ class RuleDocumentTest {
     }
 
     @Test
+    void acceptsConditionsWhoseUpperCaseIsLonger() {
+        String rules = lines("IF A(!Straßeßßßßßß) DO SET 'x'", "IF A(ß) DO ADD 'y'");
+
+        assertEquals(rules, RuleDocument.parse("[rename]\n" + rules + "\n").renameRules());
+    }
+
+    @Test
+    void rejectsAMalformedConditionWhoseUpperCaseIsLonger() {
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nIF A(ßßß DO ADD 'x'\n"));
+
+        assertTrue(exception.getMessage().contains("missing closing parenthesis"), exception.getMessage());
+    }
+
+    @Test
     void acceptsTrailingCommentsAfterEveryOperation() {
         String rules = lines(
                 "IF A(Naruto) DO FAIL // Skip Naruto files",

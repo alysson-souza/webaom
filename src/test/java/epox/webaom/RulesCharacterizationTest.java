@@ -173,6 +173,20 @@ class RulesCharacterizationTest {
     }
 
     @Test
+    void apply_truncatesTextWhoseUpperCaseIsLonger() {
+        rules.setRenameRules("DO TRUNCATE<40,Groß Straße> // comment");
+
+        assertEquals("Groß Straße.mkv", rules.apply(job).getName());
+    }
+
+    @Test
+    void apply_splitsAConditionWhoseUpperCaseIsLongerAtItsDo() {
+        rules.setRenameRules("IF A(!Straßeßßßßßß) DO SET 'matched'");
+
+        assertEquals("matched.mkv", rules.apply(job).getName());
+    }
+
+    @Test
     void apply_ignoresTrailingCommentsAfterEveryOperation() {
         rules.setRenameRules("""
             DO ASSUME 26 // series length

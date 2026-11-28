@@ -20,7 +20,6 @@ import epox.webaom.Options;
 import epox.webaom.Rules;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -124,7 +123,7 @@ public record RuleDocument(String renameRules, String moveRules) {
         if (line.isEmpty() || line.startsWith("#")) {
             return;
         }
-        String upper = line.toUpperCase(Locale.ROOT);
+        String upper = Rules.upperCaseKeepingOffsets(line);
         String operation;
         if (upper.startsWith("DO ")) {
             operation = upper.substring(3).trim();

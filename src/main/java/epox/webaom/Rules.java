@@ -191,12 +191,29 @@ public class Rules {
     }
 
     /**
+     * Upper-cases a rule line one character at a time, for matching its keywords.
+     *
+     * <p>{@link String#toUpperCase()} can lengthen text ({@code ß} becomes {@code SS}) and depends on
+     * the default locale, so offsets found in its result would not fit the original line.
+     *
+     * @param ruleText a rule line or operation
+     * @return the upper-cased text, with every character at the same offset as in {@code ruleText}
+     */
+    public static String upperCaseKeepingOffsets(String ruleText) {
+        char[] characters = ruleText.toCharArray();
+        for (int index = 0; index < characters.length; index++) {
+            characters[index] = Character.toUpperCase(characters[index]);
+        }
+        return new String(characters);
+    }
+
+    /**
      * Finds the {@code " DO "} separator that ends a conditional rule's condition list.
      *
      * <p>Occurrences inside parentheses are ignored so that condition values and regular
      * expressions may themselves contain the word "do".
      *
-     * @param upperInput the rule line, already upper-cased
+     * @param upperInput the rule line, upper-cased by {@link #upperCaseKeepingOffsets}
      * @param fromIndex the offset at which the condition list starts
      * @return the index of the separator, or -1 when the line has no {@code DO}
      */
@@ -459,7 +476,7 @@ public class Rules {
         boolean previousConditionPassed = true;
         while (tokenizer.hasMoreTokens()) {
             token = tokenizer.nextToken();
-            upperToken = token.toUpperCase();
+            upperToken = upperCaseKeepingOffsets(token);
             if (upperToken.startsWith("#")) {
                 continue;
             }
@@ -487,7 +504,7 @@ public class Rules {
 
     private boolean handleOperation(List<Section> sections, String operation) throws Exception {
         operation = stripTrailingComment(operation);
-        String upperOp = operation.toUpperCase();
+        String upperOp = upperCaseKeepingOffsets(operation);
         if (upperOp.startsWith("ADD ")) {
             sections.add(new Section(operation.substring(4)));
             return false;

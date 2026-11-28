@@ -84,6 +84,7 @@ Unreleased:
 *A hidden file whose whole name looks like an extension, such as ".mkv", is no longer picked up as a video when adding files or scanning a folder.
 *Command line: `doctor` no longer creates an empty database when WebAOM has none yet. It reports that there is none and where it will be created.
 *Command line: `doctor`, `jobs list`, `jobs show` and `mylist status` no longer upgrade a database made by an older WebAOM, so that version can still open it. `doctor` says when the database will be upgraded by the next command that saves something, or by the desktop app.
+*Rename and move rules containing letters such as "ß" work again. Before, a TRUNCATE or condition with such a letter could make the whole script be skipped without a message, while `rules check` called it valid.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
