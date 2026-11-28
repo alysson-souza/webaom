@@ -19,6 +19,7 @@ package epox.webaom;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -135,6 +136,17 @@ class JobStateCharacterizationTest {
         job.updateHealth(Job.H_MISSING);
         job.updateHealth(Job.H_PAUSED);
         assertEquals(Job.H_MISSING, job.getHealth());
+    }
+
+    @Test
+    void restoringAWaitingStatusOnAPausedJobQueuesItForWork() throws Exception {
+        Job job = new Job(
+                Files.createFile(temporaryDirectory.resolve("restored.mkv")).toFile(), Job.HASHWAIT);
+
+        job.setStatus(Job.ADDWAIT, false);
+
+        assertEquals(Job.H_NORMAL, job.getHealth());
+        assertSame(job, AppContext.jobs.getJobNio());
     }
 
     @Test

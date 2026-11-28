@@ -44,15 +44,18 @@ class JobListCharacterizationTest {
     @TempDir
     Path temporaryDirectory;
 
+    private JobList originalJobs;
     private JobCounter originalJobCounter;
     private DatabaseManager originalDatabaseManager;
     private Cache originalCache;
 
     @BeforeEach
     void installIsolatedDependencies() {
+        originalJobs = AppContext.jobs;
         originalJobCounter = AppContext.jobCounter;
         originalDatabaseManager = AppContext.databaseManager;
         originalCache = AppContext.cache;
+        AppContext.jobs = new JobList();
         AppContext.jobCounter = new JobCounter();
         AppContext.databaseManager = mock(DatabaseManager.class);
         AppContext.cache = mock(Cache.class);
@@ -61,6 +64,7 @@ class JobListCharacterizationTest {
 
     @AfterEach
     void restoreDependencies() {
+        AppContext.jobs = originalJobs;
         AppContext.jobCounter = originalJobCounter;
         AppContext.databaseManager = originalDatabaseManager;
         AppContext.cache = originalCache;

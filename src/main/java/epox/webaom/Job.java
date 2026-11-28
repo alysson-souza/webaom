@@ -362,13 +362,14 @@ public class Job {
             health = getHealth();
         }
         if ((newStatus & F_DB) == F_DB) { // only for main status
-            if (test && health == H_NORMAL) {
-                AppContext.jobs.updateQueues(this, getStatus(), newStatus & M_S); // TODO pause off fix
-            }
+            // Only a job in normal health sits in a work queue. Setting a main status also clears a pause
+            // or missing mark without test, so the job has to join its new queue here as well.
+            int queuedStatus = health == H_NORMAL ? getStatus() : -1;
             health = H_NORMAL;
             if (newStatus == FINISHED && !currentFile.exists()) {
                 health = H_MISSING;
             }
+            AppContext.jobs.updateQueues(this, queuedStatus, health == H_NORMAL ? newStatus & M_S : -1);
             AppContext.jobCounter.register(status & M_R, getHealth(), newStatus & M_R, health);
             status = newStatus | health;
 
