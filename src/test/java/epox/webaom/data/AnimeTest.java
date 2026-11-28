@@ -107,6 +107,35 @@ class AnimeTest {
     }
 
     @Test
+    void initMakesRoomForEpisodesAddedSinceTheProgressWasSized() {
+        Anime anime = anime(15, 0, 5);
+        for (int number = 1; number <= 5; number++) {
+            anime.registerEpisode(episode(String.valueOf(number), "Episode " + number), true);
+        }
+
+        // AniDB now reports a sixth episode for the ongoing series, as Cache applies it.
+        anime.latestEpisode = 6;
+        anime.init();
+        anime.registerEpisode(episode("6", "Episode 6"), true);
+        anime.updateCompletionPercent();
+
+        assertEquals("111111", anime.episodeProgress.toString());
+        assertEquals(100, anime.getCompletionPercent());
+    }
+
+    @Test
+    void initFitsTheProgressToADeclaredTotalAndKeepsRegisteredEpisodes() {
+        Anime anime = anime(16, 0, 4);
+        anime.registerEpisode(episode("2", "Episode 2"), true);
+        anime.registerEpisode(episode("4", "Episode 4"), true);
+
+        anime.episodeCount = 3;
+        anime.init();
+
+        assertEquals("010", anime.episodeProgress.toString());
+    }
+
+    @Test
     void registerEpisodeSupportsNumericRangesAndUnregistersThem() {
         Anime anime = anime(8, 6, 6);
         Episode episode = episode("2-4,6", "Episode range");

@@ -98,9 +98,16 @@ public class Anime extends AniDBEntity {
         primarySortColumn = column;
     }
 
+    /**
+     * Sizes the episode progress to the declared episode count, or to the latest known episode while the total is
+     * unknown. Called again after AniDB reports new counts, so an ongoing series has room for its new episodes.
+     */
     public void init() {
+        int size = episodeCount > 0 ? episodeCount : latestEpisode;
         if (episodeProgress == null) {
-            episodeProgress = new EpisodeProgress(episodeCount > 0 ? episodeCount : latestEpisode);
+            episodeProgress = new EpisodeProgress(size);
+        } else if (episodeProgress.size() != size) {
+            episodeProgress = episodeProgress.resizedTo(size);
         }
     }
 

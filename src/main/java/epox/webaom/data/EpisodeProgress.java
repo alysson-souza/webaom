@@ -31,6 +31,23 @@ public class EpisodeProgress {
         this.bitSet = new BitSet(episodeCount);
     }
 
+    /** Returns how many episodes this progress has room for. */
+    public int size() {
+        return episodeCount;
+    }
+
+    /**
+     * Copies this progress into one with room for a different number of episodes.
+     *
+     * @param newEpisodeCount the number of episodes the copy has room for
+     * @return the copy, keeping the status of every episode that still fits
+     */
+    public EpisodeProgress resizedTo(int newEpisodeCount) {
+        EpisodeProgress resized = new EpisodeProgress(newEpisodeCount);
+        resized.bitSet.or(bitSet.get(0, Math.min(episodeCount, newEpisodeCount)));
+        return resized;
+    }
+
     /**
      * Gets the watched status of an episode.
      *
