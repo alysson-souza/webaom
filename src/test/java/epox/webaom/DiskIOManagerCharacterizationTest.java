@@ -120,15 +120,14 @@ class DiskIOManagerCharacterizationTest {
     }
 
     @Test
-    void run_missingFileIsReportedAsZeroLengthByCurrentOrdering() {
+    void run_missingFileIsReportedAsNotExisting() {
         File missing = tempDir.resolve("missing.mkv").toFile();
         Job job = queuedMissingJob(missing, Job.HASHWAIT);
 
         new DiskIOManager().run();
 
-        // TODO: Review whether a missing file should report "File does not exist" instead of a size error.
         assertEquals(Job.FAILED, job.getStatus());
-        assertEquals("File size less than 1.", job.errorMessage);
+        assertEquals("File does not exist.", job.errorMessage);
     }
 
     @Test

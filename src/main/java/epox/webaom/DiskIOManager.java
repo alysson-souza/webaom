@@ -318,15 +318,15 @@ public class DiskIOManager implements Runnable {
             job.fileModifiedTime = file.lastModified();
             job.hashProgress = 0f;
 
-            if (job.fileSize < 1) {
-                JobManager.updateStatus(job, Job.FAILED);
-                job.setError("File size less than 1.");
-                return;
-            }
-
             if (!file.exists()) {
                 JobManager.updateStatus(job, Job.FAILED);
                 job.setError("File does not exist.");
+                return;
+            }
+
+            if (job.fileSize < 1) {
+                JobManager.updateStatus(job, Job.FAILED);
+                job.setError("File size less than 1.");
                 return;
             }
 
