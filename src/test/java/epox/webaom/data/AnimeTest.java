@@ -173,14 +173,13 @@ class AnimeTest {
     }
 
     @Test
-    void unknownEpisodeCountCurrentlyProducesANegativeCompletionPercentage() {
+    void unknownEpisodeCountMeasuresCompletionAgainstTheLatestEpisode() {
         Anime anime = anime(14, 0, 3);
         anime.episodeProgress.set(1, true);
 
         anime.updateCompletionPercent();
 
-        // TODO: Review the negative divisor used when only latestEpisode is known.
-        assertEquals(-33, anime.getCompletionPercent());
+        assertEquals(33, anime.getCompletionPercent());
     }
 
     @Test

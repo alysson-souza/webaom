@@ -195,15 +195,20 @@ public class Anime extends AniDBEntity {
 
     /** Updates the completion percentage based on episode progress. */
     public void updateCompletionPercent() {
-        int maxEpisodes = episodeCount;
-        if (maxEpisodes == 0) {
-            maxEpisodes = -latestEpisode;
-        }
-        if (maxEpisodes == 0) {
-            completionPercent = 0;
-        } else {
-            completionPercent = (episodeProgress.countSetBits() * 100) / maxEpisodes;
-        }
+        completionPercent = percentOfEpisodes(episodeProgress.countSetBits());
+    }
+
+    /**
+     * Expresses an episode count as a percentage of the declared episode count, or of the latest known episode while
+     * the total is unknown.
+     *
+     * @param episodes
+     *            the number of episodes to express
+     * @return the percentage, or 0 when neither count is known
+     */
+    int percentOfEpisodes(int episodes) {
+        int maxEpisodes = episodeCount > 0 ? episodeCount : latestEpisode;
+        return maxEpisodes > 0 ? (episodes * 100) / maxEpisodes : 0;
     }
 
     public int getCompletionPercent() {

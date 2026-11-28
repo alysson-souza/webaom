@@ -35,7 +35,7 @@ class AnimeGroupTest {
     }
 
     @Test
-    void completionHandlesUnknownEpisodeCountsUsingCurrentLegacyArithmetic() {
+    void unknownEpisodeCountMeasuresGroupCompletionAgainstTheLatestEpisode() {
         Anime anime = new Anime(1);
         Group group = new Group(7);
         AnimeGroup animeGroup = new AnimeGroup(anime, group);
@@ -44,7 +44,6 @@ class AnimeGroupTest {
         anime.latestEpisode = 4;
         animeGroup.add(new Episode(1));
         animeGroup.add(new Episode(2));
-        // TODO: Review the negated latestEpisode fallback, which yields a negative completion percentage.
-        assertEquals(-50, animeGroup.getCompletionPercent());
+        assertEquals(50, animeGroup.getCompletionPercent());
     }
 }
