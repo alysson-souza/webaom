@@ -236,11 +236,14 @@ class AniDBFileCharacterizationTest {
     }
 
     @Test
-    void missingAnimeMetadataFallsBackToGenericNavigationUrls() {
+    void missingOrUnknownAnimeMetadataFallsBackToGenericNavigationUrls() {
         AniDBFile file = new AniDBFile(31);
         file.setAnimeId(17);
 
-        // TODO: Review the broad exception fallback, which hides missing or malformed anime metadata.
+        assertEquals("https://anidb.net/mylist", file.getMylistUrl());
+        assertEquals("https://anidb.net/anime", file.getYearUrl());
+
+        file.setAnime(anime(17, 0, ""));
         assertEquals("https://anidb.net/mylist", file.getMylistUrl());
         assertEquals("https://anidb.net/anime", file.getYearUrl());
     }

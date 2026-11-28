@@ -469,23 +469,21 @@ public class AniDBFile extends AniDBEntity {
     }
 
     public String getMylistUrl() {
-        try {
-            Map<String, Object> params = Map.of(
-                    "show", PARAM_MYLIST, "expand", animeId, "char", anime.romajiTitle.charAt(0), PARAM_NONAV, 1);
-            return buildUri(encodePath("perl-bin", "animedb.pl"), params, "a" + animeId)
-                    .toString();
-        } catch (Exception ex) {
+        if (anime == null || anime.romajiTitle == null || anime.romajiTitle.isEmpty()) {
             return buildUri(encodePath(PARAM_MYLIST), null, null).toString();
         }
+        Map<String, Object> params =
+                Map.of("show", PARAM_MYLIST, "expand", animeId, "char", anime.romajiTitle.charAt(0), PARAM_NONAV, 1);
+        return buildUri(encodePath("perl-bin", "animedb.pl"), params, "a" + animeId)
+                .toString();
     }
 
     public String getYearUrl() {
-        try {
-            return buildUri(encodePath(PATH_ANIME, ""), Map.of("season.year", anime.year), null)
-                    .toString();
-        } catch (Exception ex) {
+        if (anime == null || anime.year < 1) {
             return buildUri(encodePath(PATH_ANIME), null, null).toString();
         }
+        return buildUri(encodePath(PATH_ANIME, ""), Map.of("season.year", anime.year), null)
+                .toString();
     }
 
     public boolean inYear(String yearRange) {
