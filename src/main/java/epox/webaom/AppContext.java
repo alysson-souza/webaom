@@ -33,9 +33,13 @@ import java.awt.Component;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -45,6 +49,8 @@ import javax.swing.UIManager;
  * This is a legacy pattern from the original codebase.
  */
 public final class AppContext {
+    private static final Logger LOGGER = Logger.getLogger(AppContext.class.getName());
+
     public enum AppMode {
         NORMAL,
         INCOMPATIBLE_DATABASE
@@ -419,20 +425,21 @@ public final class AppContext {
         return (s & m) == m;
     }
 
+    /**
+     * Reads a resource bundled with WebAOM as UTF-8 text.
+     *
+     * @return the resource's text, or null when this build does not contain it or it cannot be read
+     */
     public static String getFileString(String name) {
-        try {
-            InputStream is = WebAOM.class.getClassLoader().getResourceAsStream(name);
-            String str = "";
-            int bufferSize = 1024;
-            byte[] buffer = new byte[bufferSize];
-            int read;
-            while ((read = is.read(buffer, 0, bufferSize)) > 0) {
-                str += new String(buffer, 0, read);
+        try (InputStream is = WebAOM.class.getClassLoader().getResourceAsStream(name)) {
+            if (is == null) {
+                LOGGER.warning("Bundled resource not found: " + name);
+                return null;
             }
-            return str;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return e.getMessage();
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            LOGGER.log(Level.WARNING, "Could not read bundled resource " + name, e);
+            return null;
         }
     }
 

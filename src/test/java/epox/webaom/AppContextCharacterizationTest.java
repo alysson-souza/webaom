@@ -18,7 +18,7 @@ package epox.webaom;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -211,23 +211,10 @@ class AppContextCharacterizationTest {
     }
 
     @Test
-    void bundledResourcesAreReturnedAndMissingResourcesBecomeExceptionMessages() {
+    void bundledResourcesAreReturnedAndMissingResourcesReturnNull() {
         assertTrue(AppContext.getFileString("file.htm").contains("<html"));
 
-        ByteArrayOutputStream errors = new ByteArrayOutputStream();
-        PrintStream previousErr = System.err;
-        String missing;
-        try {
-            System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
-            missing = AppContext.getFileString("missing-webaom-resource.txt");
-        } finally {
-            System.setErr(previousErr);
-        }
-
-        // TODO: Review whether a missing bundled resource should return an exception message instead of null.
-        assertNotNull(missing);
-        assertFalse(missing.isBlank());
-        assertFalse(errors.toString(StandardCharsets.UTF_8).isBlank());
+        assertNull(AppContext.getFileString("missing-webaom-resource.txt"));
     }
 
     @Test

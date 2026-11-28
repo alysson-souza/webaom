@@ -312,7 +312,7 @@ public abstract class DatabaseManager {
                 applySchemaChanges(() -> {
                     for (int v = version + 1; v < sqlFiles.length; v++) {
                         log("Applying migration: " + sqlFiles[v]);
-                        executeSchemaBatch(prepareSchemaSql(AppContext.getFileString(sqlFiles[v])));
+                        executeSchemaBatch(prepareSchemaSql(readSchemaFile(sqlFiles[v])));
                     }
                 });
             } else {
@@ -320,7 +320,7 @@ public abstract class DatabaseManager {
                 // New database - use schema file at index 0
                 log("No existing database found, creating new schema...");
                 log("Using schema file: " + sqlFiles[0]);
-                applySchemaChanges(() -> executeSchemaBatch(prepareSchemaSql(AppContext.getFileString(sqlFiles[0]))));
+                applySchemaChanges(() -> executeSchemaBatch(prepareSchemaSql(readSchemaFile(sqlFiles[0]))));
                 schemaWasCreated = true;
                 log("Database schema created successfully");
             }
@@ -397,6 +397,14 @@ public abstract class DatabaseManager {
      * application selects, which is unrecoverable. Failing here keeps the recorded version on its old
      * value so the upgrade can be diagnosed and retried.
      */
+    private static String readSchemaFile(String name) throws SQLException {
+        String sql = AppContext.getFileString(name);
+        if (sql == null) {
+            throw new SQLException("Schema file " + name + " is missing from this build of WebAOM");
+        }
+        return sql;
+    }
+
     protected void executeSchemaBatch(String sqlBatch) throws SQLException {
         for (String rawStatement : sqlBatch.split(";")) {
             String sql = rawStatement.trim();
