@@ -111,6 +111,17 @@ public class SQLiteDatabaseManager extends DatabaseManager {
     }
 
     /** The file an SQLite JDBC URL names, or null for an in-memory database or a URL of another kind. */
+    public static Path databaseFile(String jdbcUrl) {
+        String databasePath = databasePath(jdbcUrl);
+        try {
+            return databasePath == null
+                    ? null
+                    : Paths.get(databasePath).toAbsolutePath().normalize();
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     private static String databasePath(String jdbcUrl) {
         if (jdbcUrl == null || !jdbcUrl.startsWith(SQLITE_JDBC_PREFIX)) {
             return null;

@@ -586,6 +586,29 @@ class CliTest {
     }
 
     @Test
+    void doctorReportsThatNoDatabaseExistsYetWithoutCreatingOne() {
+        Path absent = temporaryDirectory.resolve("doctor-not-yet").resolve("webaom.sqlite");
+        Path config = temporaryDirectory.resolve("doctor-no-database-config");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + absent);
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation invocation = invoke("doctor", "--config", config.toString(), "--format", "jsonl");
+
+        String databaseCheck = invocation
+                .out()
+                .lines()
+                .filter(line -> line.startsWith("{\"check\":\"database\""))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(
+                "{\"check\":\"database\",\"ok\":true,\"message\":\"none yet; it will be created at "
+                        + CliOutput.escape(absent.toString()) + " when first needed\"}",
+                databaseCheck);
+        assertFalse(Files.exists(absent.getParent()), "doctor created " + absent.getParent());
+    }
+
+    @Test
     void doctorReportsDatabaseFailureInsteadOfAborting() {
         Path config = temporaryDirectory.resolve("doctor-unsupported-database-config");
         Options options = new Options(config);

@@ -2078,8 +2078,17 @@ public final class CliApplication implements AutoCloseable {
         output.printCheck("configuration", "Configuration", Path.of(options.getFilePath()));
         // doctor opens without requiring the database so that database failures become a reported
         // check rather than an abort; diagnosing them is the point of the command.
+        String connectionString = resolveConnectionString(options);
         if (AppContext.databaseManager != null && AppContext.databaseManager.isConnected()) {
             output.printCheck("database", "Database", "ok", true);
+        } else if (SQLiteDatabaseManager.isMissingDatabaseFile(connectionString)) {
+            // A diagnosis must not change anything, and opening the database would create it.
+            output.printCheck(
+                    "database",
+                    "Database",
+                    "none yet; it will be created at " + SQLiteDatabaseManager.databaseFile(connectionString)
+                            + " when first needed",
+                    true);
         } else {
             String failure = openDatabase(options);
             if (failure == null) {
