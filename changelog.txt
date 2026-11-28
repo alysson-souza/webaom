@@ -67,6 +67,7 @@ Unreleased:
 *Desktop app: `!watched` with an ed2k link now marks that file as watched. Before, AniDB was sent an empty watched value.
 *A late or stray reply from AniDB is no longer taken as the answer to the request WebAOM just sent, so it can't be mistaken for the details of a different file.
 *A reply from AniDB that arrives cut short or empty is now reported as an unexpected response from AniDB, or skipped, instead of stopping the connection with an internal error.
+*Command line: the first Ctrl-C now stops at once while WebAOM is waiting for AniDB to answer. Before, it could take up to the connection timeout (20 seconds by default).
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

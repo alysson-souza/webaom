@@ -18,6 +18,7 @@ package epox.webaom.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,6 +40,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.Deflater;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -291,6 +294,46 @@ class AniDBConnectionTest {
                 server.close();
                 executor.shutdownNow();
                 assertTrue(executor.awaitTermination(2, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test
+    void interruptStopsTheWaitForAReplyPromptlyWithoutRetrying() throws Exception {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout((int) Duration.ofSeconds(5).toMillis());
+            AniDBConnection connection = new AniDBConnection(
+                    null, new AniDBConnectionSettings("127.0.0.1", server.getLocalPort(), 0, 20, 0, 3, false));
+            assertTrue(connection.connect());
+            AtomicReference<Exception> failure = new AtomicReference<>();
+            AtomicBoolean stillInterrupted = new AtomicBoolean();
+            Thread worker = new Thread(() -> {
+                try {
+                    connection.send("FILE", "size=1", true);
+                } catch (Exception exception) {
+                    failure.set(exception);
+                }
+                stillInterrupted.set(Thread.currentThread().isInterrupted());
+            });
+            try {
+                worker.start();
+                server.receive(new DatagramPacket(new byte[4096], 4096));
+
+                worker.interrupt();
+                worker.join(Duration.ofSeconds(2).toMillis());
+
+                assertFalse(worker.isAlive());
+                AniDBException exception = assertInstanceOf(AniDBException.class, failure.get());
+                assertTrue(exception.is(AniDBException.CLIENT_SYSTEM));
+                assertTrue(stillInterrupted.get());
+                server.setSoTimeout(300);
+                assertThrows(
+                        SocketTimeoutException.class,
+                        () -> server.receive(new DatagramPacket(new byte[4096], 4096)),
+                        "an interrupted request must not be sent again");
+            } finally {
+                connection.disconnect();
+                worker.join(Duration.ofSeconds(25).toMillis());
             }
         }
     }

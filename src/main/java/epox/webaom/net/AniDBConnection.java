@@ -45,6 +45,8 @@ public class AniDBConnection implements ActionListener {
     public static final int DEFAULT_LOCAL_PORT = 45678;
     private static final int TAG_LENGTH = 5;
     private static final int KEEP_ALIVE_INTERVAL = 3 * 1000 * 60 * 10; // 30 min
+    /** How long one blocking receive lasts before checking for an interrupt again. */
+    private static final int RECEIVE_SLICE_MILLIS = 200;
 
     private static boolean shutdown = false;
     private static int remainingLoginAttempts = 2;
@@ -500,6 +502,33 @@ public class AniDBConnection implements ActionListener {
         return null;
     }
 
+    /**
+     * Waits up to the configured timeout for a datagram, as {@link DatagramSocket#receive} does, but in short slices
+     * so that an interrupt (Ctrl-C on the command line) ends the wait at once. The interrupt stays set, and the
+     * request is not retried: whatever AniDB does with it is left to the caller to report.
+     */
+    private void receiveInterruptibly(DatagramSocket activeSocket, DatagramPacket inPacket)
+            throws IOException, AniDBException {
+        long deadline =
+                settings.timeoutMillis > 0 ? System.currentTimeMillis() + settings.timeoutMillis : Long.MAX_VALUE;
+        while (true) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new AniDBException(AniDBException.CLIENT_SYSTEM, "Interrupted while waiting for AniDB to reply.");
+            }
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                throw new SocketTimeoutException("Receive timed out");
+            }
+            activeSocket.setSoTimeout((int) Math.min(RECEIVE_SLICE_MILLIS, remaining));
+            try {
+                activeSocket.receive(inPacket);
+                return;
+            } catch (SocketTimeoutException slice) {
+                // Check for an interrupt, then keep waiting until the deadline.
+            }
+        }
+    }
+
     private AniDBConnectionResponse receive(DatagramSocket activeSocket) throws IOException, AniDBException {
         if (shutdown) {
             return null;
@@ -512,7 +541,7 @@ public class AniDBConnection implements ActionListener {
         byte[] buffer = new byte[bufferSize];
         DatagramPacket inPacket = new DatagramPacket(buffer, bufferSize);
 
-        activeSocket.receive(inPacket);
+        receiveInterruptibly(activeSocket, inPacket);
         timeUsed = System.currentTimeMillis() - timestamp;
         timestamp += timeUsed / 2; // test, share used time
 
