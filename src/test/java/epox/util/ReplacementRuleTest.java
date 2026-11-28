@@ -15,13 +15,11 @@ package epox.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import epox.webaom.Options;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.NoSuchElementException;
 import org.junit.jupiter.api.Test;
 
 class ReplacementRuleTest {
@@ -67,12 +65,14 @@ class ReplacementRuleTest {
     }
 
     @Test
-    void decodeRejectsAnUnpairedTokenAfterClearingExistingRules() {
+    void decodeSkipsATruncatedTrailingRuleAndKeepsTheCompleteOnes() {
         List<ReplacementRule> rules = new ArrayList<>();
         rules.add(new ReplacementRule("stale", "value", true));
 
-        // TODO: Review whether a truncated persisted rule should be ignored instead of aborting the entire decode.
-        assertThrows(NoSuchElementException.class, () -> ReplacementRule.decode(rules, "source"));
-        assertTrue(rules.isEmpty());
+        ReplacementRule.decode(rules, "a" + Options.FIELD_SEPARATOR + "b" + Options.FIELD_SEPARATOR + "source");
+
+        assertEquals(1, rules.size());
+        assertEquals("a", rules.get(0).getSource());
+        assertEquals("b", rules.get(0).getDestination());
     }
 }

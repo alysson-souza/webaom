@@ -52,6 +52,7 @@ Unreleased:
 *Desktop app: when a file is renamed to a name without an extension, its subtitles and other companion files are renamed with it instead of the rename stopping partway.
 *Desktop app: in the character replacement table, a replacement that another row would replace again is refused with a message and the old one is kept, instead of being silently emptied, which removed the character.
 *Desktop app: in the character replacement table, ticking or filling in the empty last row no longer adds a blank row; a new replacement appears once you type the character to replace, keeping any replacement you typed first.
+*A damaged last entry in the saved character replacements is skipped and the other replacements are kept. Before, the command line stopped with an error, and the desktop app dropped all your replacements and skipped the settings loaded after them.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
