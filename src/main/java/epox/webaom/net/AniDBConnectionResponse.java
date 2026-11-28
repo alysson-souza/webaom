@@ -120,12 +120,12 @@ public class AniDBConnectionResponse {
     public static final int ENCODING_NOT_SUPPORTED = 510; // M
     public static final int BANNED = 555; // C
     public static final int INTERNAL_SERVER_ERROR = 600; // C
+    public static final int UNKNOWN_COMMAND = 598; // C
     public static final int SERVER_BUSY = 602;
     public int code = -1;
     public String message = null;
     public String data = null;
     public String tag;
-    //	UNKNOWN_COMMAND					=598, //C
 
     /*
      * SERVER SIDE FAILURE 6XX
@@ -133,12 +133,14 @@ public class AniDBConnectionResponse {
 
     public AniDBConnectionResponse(String expectedTag, int tagLength, String rawResponse)
             throws AniDBException, TagMismatchException, SocketTimeoutException {
-        if (expectedTag != null && !rawResponse.isEmpty() && rawResponse.charAt(0) == 't') {
-            tag = rawResponse.substring(0, tagLength + 1);
-            if (!tag.equals(expectedTag)) {
+        if (expectedTag != null) {
+            if (rawResponse.startsWith(expectedTag + " ")) {
+                tag = expectedTag;
+                rawResponse = rawResponse.substring(tagLength + 2);
+            } else if (!canAnswerAnyCommandUntagged(rawResponse)) {
+                // Not the answer to this request: a late reply to an earlier one, or to an untagged command.
                 throw new TagMismatchException();
             }
-            rawResponse = rawResponse.substring(tagLength + 2);
         }
         try {
             code = Integer.parseInt(rawResponse.substring(0, 3));
@@ -192,6 +194,25 @@ public class AniDBConnectionResponse {
                 }
         }
         data = StringUtilities.htmldesc(data);
+    }
+
+    /**
+     * Whether an untagged reply is one of the errors AniDB may send to any command (505, 555, 598, 6xx), which it
+     * can send before it has read the request's tag.
+     */
+    private static boolean canAnswerAnyCommandUntagged(String rawResponse) {
+        if (rawResponse.length() < 3) {
+            return false;
+        }
+        try {
+            int replyCode = Integer.parseInt(rawResponse.substring(0, 3));
+            return replyCode == ILLEGAL_INPUT_OR_ACCESS_DENIED
+                    || replyCode == BANNED
+                    || replyCode == UNKNOWN_COMMAND
+                    || (replyCode >= 600 && replyCode < 700);
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     @Override

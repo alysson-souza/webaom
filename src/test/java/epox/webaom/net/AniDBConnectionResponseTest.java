@@ -35,13 +35,18 @@ class AniDBConnectionResponseTest {
     }
 
     @Test
-    void mismatchedTagIsRejectedButAnUntaggedReplySkipsValidation() throws Exception {
+    void mismatchedOrMissingTagIsRejectedExceptOnErrorsThatCanAnswerAnyCommand() throws Exception {
         assertThrows(TagMismatchException.class, () -> new AniDBConnectionResponse("t00001", 5, "t00002 220 FILE"));
+        assertThrows(TagMismatchException.class, () -> new AniDBConnectionResponse("t00001", 5, "220 FILE"));
+        assertThrows(TagMismatchException.class, () -> new AniDBConnectionResponse("t00001", 5, "300 PONG"));
 
-        // TODO: Review whether an expected tag should be required when the server reply omits one.
-        AniDBConnectionResponse untagged = new AniDBConnectionResponse("t00001", 5, "220 FILE");
-        assertNull(untagged.tag);
-        assertEquals(220, untagged.code);
+        AniDBConnectionResponse unknownCommand = new AniDBConnectionResponse("t00001", 5, "598 UNKNOWN COMMAND");
+        assertNull(unknownCommand.tag);
+        assertEquals(598, unknownCommand.code);
+        AniDBException banned =
+                assertThrows(AniDBException.class, () -> new AniDBConnectionResponse("t00001", 5, "555 BANNED\nflood"));
+        assertTrue(banned.is(AniDBException.USER_BANNED));
+        assertEquals(600, new AniDBConnectionResponse("t00001", 5, "600 INTERNAL SERVER ERROR").code);
     }
 
     @Test

@@ -187,7 +187,7 @@ class AniDBConnectionTest {
         noKey.set("user", "password", null);
         noKey.respond(response("300 PONG"));
         assertEquals(0, noKey.encrypt());
-        assertTrue(noKey.commands.getFirst().startsWith("PING"));
+        assertEquals("PING tag=t00002", noKey.commands.getFirst());
 
         TestConnection encrypted = connection(settings(false));
         encrypted.set("user", "password", "api-key");
@@ -271,13 +271,13 @@ class AniDBConnectionTest {
     }
 
     @Test
-    void loopbackTransportDecodesCompressedUtf8AndSkipsWrongTags() throws Exception {
+    void loopbackTransportDecodesCompressedUtf8AndSkipsWrongAndMissingTags() throws Exception {
         try (DatagramSocket server = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
             server.setSoTimeout((int) Duration.ofSeconds(2).toMillis());
             DebugConnection connection = new DebugConnection(socketSettings(0, server.getLocalPort()));
             assertTrue(connection.connect());
             ExecutorService executor = Executors.newSingleThreadExecutor();
-            Future<?> serverTask = executor.submit(() -> serveWrongTagThenCompressedUtf8(server));
+            Future<?> serverTask = executor.submit(() -> serveWrongAndMissingTagsThenCompressedUtf8(server));
             try {
                 AniDBConnectionResponse result = connection.send("FILE", "user=u&pass=secret&enc=utf8", true);
 
@@ -373,7 +373,7 @@ class AniDBConnectionTest {
         return new AniDBConnectionResponse(null, 0, raw);
     }
 
-    private static void serveWrongTagThenCompressedUtf8(DatagramSocket server) {
+    private static void serveWrongAndMissingTagsThenCompressedUtf8(DatagramSocket server) {
         try {
             byte[] requestBuffer = new byte[4096];
             DatagramPacket request = new DatagramPacket(requestBuffer, requestBuffer.length);
@@ -383,6 +383,7 @@ class AniDBConnectionTest {
             String tag = command.substring(tagIndex + 4, tagIndex + 10);
 
             send(server, request, "t99999 220 FILE\nignored\n".getBytes(StandardCharsets.UTF_8));
+            send(server, request, "220 FILE\nuntagged\n".getBytes(StandardCharsets.UTF_8));
             send(server, request, compress(tag + " 220 FILE\ncafé\n"));
         } catch (Exception exception) {
             throw new RuntimeException(exception);

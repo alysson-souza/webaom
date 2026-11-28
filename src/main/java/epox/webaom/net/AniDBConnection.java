@@ -159,7 +159,8 @@ public class AniDBConnection implements ActionListener {
     }
 
     public int ping() throws IOException, AniDBException {
-        sendRaw("PING", true);
+        generateTag();
+        sendRaw("PING tag=" + currentTag, true);
         return (int) timeUsed;
     }
 
