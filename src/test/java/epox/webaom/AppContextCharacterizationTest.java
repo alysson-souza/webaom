@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.mock;
@@ -237,13 +236,10 @@ class AppContextCharacterizationTest {
     }
 
     @Test
-    void filenameLimitDialogCurrentlyPropagatesHeadlessFailure() {
+    void filenameLimitDialogSkipsTheFileWhenHeadless() {
         assertTrue(GraphicsEnvironment.isHeadless());
 
-        // TODO: Review whether headless callers should receive FILENAME_SKIP instead of HeadlessException.
-        assertThrows(
-                java.awt.HeadlessException.class,
-                () -> AppContext.showFilenameTooLongDialog("x".repeat(80) + ".mkv", 300, 255));
+        assertEquals(AppContext.FILENAME_SKIP, AppContext.showFilenameTooLongDialog("x".repeat(80) + ".mkv", 300, 255));
     }
 
     @Test

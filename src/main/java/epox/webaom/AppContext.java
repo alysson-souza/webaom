@@ -378,6 +378,10 @@ public final class AppContext {
      * @return one of FILENAME_TRUNCATE, FILENAME_SKIP, FILENAME_TRUNCATE_ALL, or FILENAME_SKIP_ALL
      */
     public static int showFilenameTooLongDialog(String filename, int currentBytes, int maxBytes) {
+        if (GraphicsEnvironment.isHeadless()) {
+            // Nobody can answer the dialog, so leave the file as it is.
+            return FILENAME_SKIP;
+        }
         String displayName = filename;
         if (displayName.length() > 60) {
             displayName = displayName.substring(0, 57) + "...";
