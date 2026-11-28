@@ -80,13 +80,45 @@ public class SQLiteDatabaseManager extends DatabaseManager {
     }
 
     private void ensureParentDirectoryExists(String jdbcUrl) throws SQLException {
-        if (jdbcUrl == null || !jdbcUrl.startsWith(SQLITE_JDBC_PREFIX)) {
+        String databasePath = databasePath(jdbcUrl);
+        if (databasePath == null) {
             return;
+        }
+        try {
+            Path parentPath = Paths.get(databasePath).toAbsolutePath().getParent();
+            if (parentPath != null && !Files.exists(parentPath)) {
+                Files.createDirectories(parentPath);
+            }
+        } catch (Exception ex) {
+            throw new SQLException("Failed to create SQLite database directory for: " + databasePath, ex);
+        }
+    }
+
+    /**
+     * Whether {@code jdbcUrl} names an SQLite database file that does not exist yet, so nothing is stored in it.
+     * Opening it would create it.
+     */
+    public static boolean isMissingDatabaseFile(String jdbcUrl) {
+        String databasePath = databasePath(jdbcUrl);
+        if (databasePath == null) {
+            return false;
+        }
+        try {
+            return !Files.exists(Paths.get(databasePath));
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /** The file an SQLite JDBC URL names, or null for an in-memory database or a URL of another kind. */
+    private static String databasePath(String jdbcUrl) {
+        if (jdbcUrl == null || !jdbcUrl.startsWith(SQLITE_JDBC_PREFIX)) {
+            return null;
         }
 
         String databasePath = jdbcUrl.substring(SQLITE_JDBC_PREFIX.length());
         if (databasePath.isEmpty() || databasePath.startsWith(":memory:") || databasePath.startsWith(":resource:")) {
-            return;
+            return null;
         }
 
         int queryIndex = databasePath.indexOf('?');
@@ -96,7 +128,7 @@ public class SQLiteDatabaseManager extends DatabaseManager {
 
         if (databasePath.startsWith("file:")) {
             if (databasePath.startsWith("file::memory:")) {
-                return;
+                return null;
             }
             databasePath = databasePath.substring("file:".length());
         }
@@ -104,15 +136,7 @@ public class SQLiteDatabaseManager extends DatabaseManager {
         if (databasePath.startsWith("~/")) {
             databasePath = System.getProperty("user.home") + databasePath.substring(1);
         }
-
-        try {
-            Path parentPath = Paths.get(databasePath).toAbsolutePath().getParent();
-            if (parentPath != null && !Files.exists(parentPath)) {
-                Files.createDirectories(parentPath);
-            }
-        } catch (Exception ex) {
-            throw new SQLException("Failed to create SQLite database directory for: " + databasePath, ex);
-        }
+        return databasePath;
     }
 
     @Override

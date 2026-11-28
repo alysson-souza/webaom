@@ -364,6 +364,18 @@ public final class Cli implements Callable<Integer> {
         return application;
     }
 
+    /** Opens for a command that only reads the database, without creating one that doesn't exist yet. */
+    private CliApplication openForReading() throws CliException {
+        CliApplication application = open(false);
+        try {
+            application.openDatabaseForReading();
+        } catch (CliException exception) {
+            application.close();
+            throw exception;
+        }
+        return application;
+    }
+
     private CliInput openPrompt(String command) throws CliException {
         if (!interactive) {
             throw new CliException(command + " requires an interactive terminal.", CliExitCode.USAGE);
@@ -925,7 +937,9 @@ public final class Cli implements Callable<Integer> {
             Cli root = root();
             CliOutput output = root.output(spec);
             List<Path> paths = paths(output);
-            try (CliApplication application = root.open(true)) {
+            // mylist status only reads the database, so it must not create one.
+            try (CliApplication application =
+                    action() == MylistAction.STATUS ? root.openForReading() : root.open(true)) {
                 List<CliFileResult> results = runFiles(
                         output,
                         CliOutput.ResultView.STANDARD,
@@ -1123,7 +1137,7 @@ public final class Cli implements Callable<Integer> {
         public Integer call() throws Exception {
             Pattern animePattern = animePattern();
             Cli root = root();
-            try (CliApplication application = root.open(true)) {
+            try (CliApplication application = root.openForReading()) {
                 CliOutput output = root.output(spec);
                 for (Job job : StoredJobs.read().all()) {
                     if ((status == null || StoredJobs.state(job) == status)
@@ -1165,7 +1179,7 @@ public final class Cli implements Callable<Integer> {
         @Override
         public Integer call() throws Exception {
             Cli root = root();
-            try (CliApplication application = root.open(true)) {
+            try (CliApplication application = root.openForReading()) {
                 CliOutput output = root.output(spec);
                 output.printJob(StoredJobs.read().find(reference));
                 output.finishRecords();
@@ -1189,7 +1203,7 @@ public final class Cli implements Callable<Integer> {
         @Override
         public Integer call() throws Exception {
             Cli root = root();
-            try (CliApplication application = root.open(true)) {
+            try (CliApplication application = root.openForReading()) {
                 CliOutput output = root.output(spec);
                 StoredJobs stored = StoredJobs.read();
                 boolean failed = false;

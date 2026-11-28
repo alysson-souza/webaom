@@ -210,6 +210,31 @@ class CliJobsTest {
         assertFalse(jobs("list").out().contains(UNKNOWN_ED2K));
     }
 
+    @Test
+    void withNoDatabaseYetTheReadingCommandsReportNothingStoredAndCreateNoDatabase() throws Exception {
+        Path absent = temporaryDirectory.resolve("not-yet").resolve("webaom.sqlite");
+        Path freshConfig = temporaryDirectory.resolve("fresh-config");
+        Options options = new Options(freshConfig);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + absent);
+        assertTrue(options.saveToFileUnchecked());
+        String configFlag = freshConfig.toString();
+
+        Invocation list = invoke("jobs", "list", "--format", "json", "--config", configFlag);
+        Invocation show = invoke("jobs", "show", naruto.toString(), "--config", configFlag);
+        Invocation forget = invoke("jobs", "forget", naruto.toString(), "--config", configFlag);
+        Invocation status = invoke("mylist", "status", naruto.toString(), "--format", "json", "--config", configFlag);
+
+        assertEquals(0, list.exitCode(), list.err());
+        assertEquals("[]", list.out().strip());
+        assertEquals(1, show.exitCode(), show.err());
+        assertTrue(show.err().contains("No stored job matches"), show.err());
+        assertEquals(1, forget.exitCode(), forget.err());
+        assertTrue(forget.err().contains("No stored job matches"), forget.err());
+        assertEquals(0, status.exitCode(), status.err());
+        assertTrue(status.out().contains("\"status\":\"not_cached\""), status.out());
+        assertFalse(Files.exists(absent.getParent()), "the reading commands created " + absent.getParent());
+    }
+
     private Invocation jobs(String... arguments) {
         String[] full = new String[arguments.length + 3];
         full[0] = "jobs";

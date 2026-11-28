@@ -31,6 +31,7 @@ import epox.webaom.data.Mylist;
 import epox.webaom.data.MylistStates;
 import epox.webaom.db.DatabaseManager;
 import epox.webaom.db.DatabaseManagerFactory;
+import epox.webaom.db.SQLiteDatabaseManager;
 import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBConnectionSettings;
 import epox.webaom.net.AniDBException;
@@ -179,6 +180,16 @@ public final class CliApplication implements AutoCloseable {
         }
         AppContext.databaseManager.setDebug(false);
         return null;
+    }
+
+    /**
+     * Opens the database for a command that only reads it. An SQLite database that doesn't exist yet stores
+     * nothing, so it is left unopened instead of created, and the command finds nothing stored.
+     */
+    public void openDatabaseForReading() throws CliException {
+        if (!SQLiteDatabaseManager.isMissingDatabaseFile(resolveConnectionString(options))) {
+            initializeDatabase(options);
+        }
     }
 
     private static String resolveConnectionString(Options options) {
