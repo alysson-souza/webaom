@@ -77,6 +77,7 @@ Unreleased:
 *A setting whose value is the word `null`, such as a MyList note set with `config set mylist.other null`, is now kept. Before, it was read back as empty.
 *Command line: `jobs list`, `jobs show`, `jobs forget` and `mylist status` no longer create an empty database when WebAOM has none yet. They report that nothing is stored: `jobs list` prints an empty list, and `mylist status` reports each file as not cached.
 *Command line: `mylist status` reports a file AniDB said it has no record of as "unknown", instead of "not cached" as if WebAOM had never looked it up.
+*Command line: symlinks found while scanning a folder are no longer skipped silently. Each skipped link is named on the error output, with how to include it.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

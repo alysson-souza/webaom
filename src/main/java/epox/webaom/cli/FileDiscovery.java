@@ -39,12 +39,15 @@ import java.util.Set;
  *
  * <p>Symbolic links are not followed unless asked: a file symlink is returned at the path given, so a rename
  * acts on the link rather than on the file it points to, and a directory symlink, given or found while
- * scanning, is not entered. Following links returns each file at its real path and enters linked directory
- * trees.
+ * scanning, is not entered. A file symlink found while scanning is skipped. Following links returns each file
+ * at its real path and enters linked directory trees.
  */
 public final class FileDiscovery {
-    /** The files found, and the directory symlinks that were given but not followed. */
-    public record Result(List<Path> files, List<Path> skippedDirectoryLinks) {}
+    /**
+     * The files found, the directory symlinks given or found that were not followed, and the file symlinks with
+     * a wanted extension that scanning skipped.
+     */
+    public record Result(List<Path> files, List<Path> skippedDirectoryLinks, List<Path> skippedFileLinks) {}
 
     public List<Path> discover(Collection<Path> inputs, Set<String> extensions) throws IOException {
         return discover(inputs, extensions, false).files();
@@ -53,6 +56,7 @@ public final class FileDiscovery {
     public Result discover(Collection<Path> inputs, Set<String> extensions, boolean followLinks) throws IOException {
         LinkedHashSet<Path> discovered = new LinkedHashSet<>();
         List<Path> skippedDirectoryLinks = new ArrayList<>();
+        List<Path> skippedFileLinks = new ArrayList<>();
         for (Path input : inputs) {
             Path absolute = input.toAbsolutePath().normalize();
             if (!Files.exists(absolute)) {
@@ -62,7 +66,7 @@ public final class FileDiscovery {
                 if (followLinks) {
                     Path resolved = absolute.toRealPath();
                     if (Files.isDirectory(resolved)) {
-                        scanDirectory(resolved, extensions, true, discovered);
+                        scanDirectory(resolved, extensions, true, discovered, skippedDirectoryLinks, skippedFileLinks);
                     } else if (Files.isRegularFile(resolved)) {
                         discovered.add(resolved);
                     }
@@ -72,23 +76,38 @@ public final class FileDiscovery {
                     discovered.add(absolute);
                 }
             } else if (Files.isDirectory(absolute, LinkOption.NOFOLLOW_LINKS)) {
-                scanDirectory(absolute, extensions, followLinks, discovered);
+                scanDirectory(absolute, extensions, followLinks, discovered, skippedDirectoryLinks, skippedFileLinks);
             } else if (Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)) {
                 discovered.add(absolute);
             }
         }
         ArrayList<Path> sorted = new ArrayList<>(discovered);
         sorted.sort(Comparator.comparing(Path::toString));
-        return new Result(sorted, skippedDirectoryLinks);
+        skippedDirectoryLinks.sort(Comparator.comparing(Path::toString));
+        skippedFileLinks.sort(Comparator.comparing(Path::toString));
+        return new Result(sorted, skippedDirectoryLinks, skippedFileLinks);
     }
 
-    private static void scanDirectory(Path directory, Set<String> extensions, boolean followLinks, Set<Path> output)
+    private static void scanDirectory(
+            Path directory,
+            Set<String> extensions,
+            boolean followLinks,
+            Set<Path> output,
+            List<Path> skippedDirectoryLinks,
+            List<Path> skippedFileLinks)
             throws IOException {
         Set<FileVisitOption> options = followLinks ? EnumSet.of(FileVisitOption.FOLLOW_LINKS) : Set.of();
         Files.walkFileTree(directory, options, Integer.MAX_VALUE, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                if (attributes.isRegularFile() && accepts(file, extensions)) {
+                // Without FOLLOW_LINKS a symlink is visited as itself; it is skipped, and said so.
+                if (attributes.isSymbolicLink()) {
+                    if (Files.isDirectory(file)) {
+                        skippedDirectoryLinks.add(file.toAbsolutePath().normalize());
+                    } else if (accepts(file, extensions)) {
+                        skippedFileLinks.add(file.toAbsolutePath().normalize());
+                    }
+                } else if (attributes.isRegularFile() && accepts(file, extensions)) {
                     output.add(
                             followLinks
                                     ? file.toRealPath()

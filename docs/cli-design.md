@@ -164,6 +164,8 @@ Fix, for `rename` and `process` alike:
 - A file symlink whose destination is in another directory is skipped with
   `skipped: symlink can't be moved`.
 - Directory symlinks, given on the command line or found while scanning, are not followed.
+- A file symlink found while scanning a folder is skipped. Every skipped symlink is named on stderr,
+  never dropped silently.
 - `--follow-links` acts on link targets instead, including their companions and linked directory
   trees. The preview header says `following symlinks` when it is on.
 

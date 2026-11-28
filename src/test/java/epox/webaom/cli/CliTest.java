@@ -1239,6 +1239,25 @@ class CliTest {
     }
 
     @Test
+    void scanningAFolderNamesEachSymlinkItSkips() throws Exception {
+        Path inbox = Files.createDirectory(temporaryDirectory.resolve("linked-inbox"));
+        Files.writeString(inbox.resolve("episode.mkv"), "content");
+        Path target = Files.writeString(temporaryDirectory.resolve("original.mkv"), "linked");
+        Path link = inbox.resolve("linked.mkv");
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (Exception exception) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "Symbolic links are unavailable");
+        }
+
+        Invocation invocation = invoke("hash", inbox.toString());
+
+        assertEquals(0, invocation.exitCode(), invocation.err());
+        assertTrue(invocation.err().contains("Skipped " + link.toAbsolutePath()), invocation.err());
+        assertFalse(invocation.out().contains("linked.mkv"), invocation.out());
+    }
+
+    @Test
     void anEmptyInboxNeedsNoAniDBLogin() throws Exception {
         Path inbox = Files.createDirectory(temporaryDirectory.resolve("empty-mylist-inbox"));
         Path config = temporaryDirectory.resolve("empty-mylist-config");

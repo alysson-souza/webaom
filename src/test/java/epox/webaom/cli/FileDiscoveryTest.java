@@ -67,16 +67,33 @@ class FileDiscoveryTest {
     }
 
     @Test
-    void directorySymlinksFoundWhileScanningAreNotFollowed() throws Exception {
+    void directorySymlinksFoundWhileScanningAreNotFollowedAndAreReported() throws Exception {
         Path directory = Files.createDirectories(temporaryDirectory.resolve("library"));
         Path file = Files.writeString(directory.resolve("episode.mkv"), "content");
         Path externalDirectory = Files.createDirectories(temporaryDirectory.resolve("external"));
         Files.writeString(externalDirectory.resolve("other.mkv"), "other");
-        createSymbolicLinkOrSkip(directory.resolve("external-link"), externalDirectory);
+        Path link = directory.resolve("external-link");
+        createSymbolicLinkOrSkip(link, externalDirectory);
 
-        List<Path> files = new FileDiscovery().discover(List.of(directory), Set.of("mkv"));
+        FileDiscovery.Result result = new FileDiscovery().discover(List.of(directory), Set.of("mkv"), false);
 
-        assertEquals(List.of(file.toAbsolutePath()), files);
+        assertEquals(List.of(file.toAbsolutePath()), result.files());
+        assertEquals(List.of(link.toAbsolutePath()), result.skippedDirectoryLinks());
+    }
+
+    @Test
+    void fileSymlinksFoundWhileScanningAreSkippedAndReported() throws Exception {
+        Path directory = Files.createDirectories(temporaryDirectory.resolve("inbox"));
+        Path file = Files.writeString(directory.resolve("episode.mkv"), "content");
+        Path target = Files.writeString(temporaryDirectory.resolve("original.mkv"), "linked");
+        Path link = directory.resolve("linked.mkv");
+        createSymbolicLinkOrSkip(link, target);
+        createSymbolicLinkOrSkip(directory.resolve("notes.txt"), target);
+
+        FileDiscovery.Result result = new FileDiscovery().discover(List.of(directory), Set.of("mkv"), false);
+
+        assertEquals(List.of(file.toAbsolutePath()), result.files());
+        assertEquals(List.of(link.toAbsolutePath()), result.skippedFileLinks());
     }
 
     @Test
