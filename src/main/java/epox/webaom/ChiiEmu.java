@@ -103,7 +103,7 @@ public class ChiiEmu implements CommandModel {
             int ed2kIndex = arguments.indexOf("ed2k://|file|");
             if (ed2kIndex >= 0) {
                 String[] fields = StringUtilities.split(arguments.substring(13).trim(), '|');
-                apiParameters += "&size=" + fields[1];
+                apiParameters += "1&size=" + fields[1];
                 apiParameters += "&ed2k=" + fields[2];
             } else {
                 int episodeNumber = 0;

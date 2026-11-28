@@ -153,7 +153,7 @@ class ChiiEmuTest {
     }
 
     @Test
-    void watchedUpdatesBuildLegacyFileAnimeAndEd2kRequests() throws Exception {
+    void watchedUpdatesMarkFileAnimeAndEd2kTargetsAsViewed() throws Exception {
         AniDBConnection directConnection = mock(AniDBConnection.class);
         when(directConnection.send(eq("MYLISTADD"), anyString(), eq(true)))
                 .thenReturn(response("311 MYLIST ENTRY EDITED\n1"));
@@ -168,8 +168,7 @@ class ChiiEmuTest {
         assertEquals(
                 "WATCHED: 1 entries updated.",
                 emu.updateWatchedStatus("ed2k://|file|episode.mkv|100|0123456789abcdef|"));
-        // TODO: Review why ED2K-link watched updates send an empty viewed value instead of viewed=1.
-        verify(directConnection).send("MYLISTADD", "edit=1&viewed=&size=100&ed2k=0123456789abcdef", true);
+        verify(directConnection).send("MYLISTADD", "edit=1&viewed=1&size=100&ed2k=0123456789abcdef", true);
     }
 
     @Test

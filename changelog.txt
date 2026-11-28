@@ -64,6 +64,7 @@ Unreleased:
 *Desktop app: file names, titles and messages containing characters such as `<` or `&` now appear in the log exactly as written. Before, they could be read as formatting, which hid or changed parts of the line.
 *Desktop app: an AniDB error that arrives without a description now shows "Unknown Error." instead of "Null pointer exception."
 *Desktop app: `!randomanime` with a mode other than watched, unwatched or all now shows how to use it, instead of picking a random anime from all of AniDB.
+*Desktop app: `!watched` with an ed2k link now marks that file as watched. Before, AniDB was sent an empty watched value.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
