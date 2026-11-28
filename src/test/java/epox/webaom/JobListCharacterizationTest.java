@@ -189,7 +189,7 @@ class JobListCharacterizationTest {
     }
 
     @Test
-    void remLeavesTheRemovedJobInItsWorkQueue() throws Exception {
+    void remAlsoRemovesTheJobFromItsWorkQueue() throws Exception {
         JobList jobs = new JobList();
         Job job = normalJob("legacy-rem.mkv", Job.HASHWAIT);
         jobs.add(job);
@@ -197,8 +197,7 @@ class JobListCharacterizationTest {
 
         assertSame(job, jobs.rem(0));
 
-        // TODO: Review whether the legacy rem API should also remove stale queue entries.
-        assertSame(job, jobs.getJobDio());
+        assertNull(jobs.getJobDio());
         assertFalse(jobs.has(job.getFile()));
     }
 

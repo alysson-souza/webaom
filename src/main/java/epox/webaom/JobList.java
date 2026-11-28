@@ -233,9 +233,10 @@ public class JobList {
         return null;
     }
 
+    /** Removes the job at {@code index} of the full job list, as {@link #removeJobs} does. */
     public synchronized Job rem(int index) {
-        Job job = jobsList.remove(index);
-        filePathSet.remove(job.getFile());
+        Job job = jobsList.get(index);
+        removeJobs(List.of(job));
         return job;
     }
 
