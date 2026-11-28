@@ -292,10 +292,7 @@ public final class CliApplication implements AutoCloseable {
     }
 
     static boolean isSupportedDatabaseUrl(String connectionString) {
-        String normalized = connectionString.toLowerCase(java.util.Locale.ROOT);
-        return normalized.startsWith("jdbc:sqlite:")
-                || normalized.startsWith("jdbc:postgresql:")
-                || normalized.startsWith("jdbc:mysql:");
+        return DatabaseManagerFactory.isSupported(connectionString);
     }
 
     public Options options() {

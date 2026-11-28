@@ -17,6 +17,7 @@
 package epox.webaom.db;
 
 import epox.webaom.util.PlatformPaths;
+import java.util.Locale;
 
 /**
  * Factory for creating the appropriate DatabaseManager based on connection string.
@@ -36,20 +37,21 @@ public final class DatabaseManagerFactory {
             return createEmbedded();
         }
 
-        String lowerCase = connectionString.toLowerCase();
+        String lowerCase = connectionString.toLowerCase(Locale.ROOT);
 
-        if (lowerCase.contains("sqlite")) {
+        if (lowerCase.startsWith("jdbc:sqlite:")) {
             return new SQLiteDatabaseManager();
-        } else if (lowerCase.contains("postgresql")) {
+        } else if (lowerCase.startsWith("jdbc:postgresql:")) {
             return new PostgreSQLDatabaseManager();
-        } else if (lowerCase.contains("mysql")) {
+        } else if (lowerCase.startsWith("jdbc:mysql:")) {
             return new MySQLDatabaseManager();
         }
+        return null;
+    }
 
-        // Unknown database type - try fallback to embedded SQLite
-        System.out.println("Unknown database type in connection string: " + connectionString);
-        System.out.println("Falling back to embedded SQLite database");
-        return createEmbedded();
+    /** Whether this explicit connection string names a database type {@link #create} supports. */
+    public static boolean isSupported(String connectionString) {
+        return connectionString != null && !connectionString.isEmpty() && create(connectionString) != null;
     }
 
     /**
@@ -69,35 +71,5 @@ public final class DatabaseManagerFactory {
     public static String getEmbeddedConnectionString() {
         String dbPath = PlatformPaths.getDefaultEmbeddedDatabasePath();
         return "jdbc:sqlite:" + dbPath;
-    }
-
-    /**
-     * Attempts to create and initialize a database from the given connection string,
-     * falling back to embedded SQLite if the connection fails.
-     *
-     * @param connectionString the primary connection string to try
-     * @return an initialized DatabaseManager, or null if all attempts fail
-     */
-    public static DatabaseManager createWithFallback(String connectionString) {
-        DatabaseManager manager = create(connectionString);
-
-        if (manager != null && manager.initialize(connectionString)) {
-            return manager;
-        }
-
-        // Primary connection failed, try embedded SQLite
-        if (connectionString != null && !connectionString.toLowerCase().contains("sqlite")) {
-            System.out.println("Primary database connection failed, attempting embedded SQLite...");
-            String embeddedConnection = getEmbeddedConnectionString();
-            manager = createEmbedded();
-
-            if (manager.initialize(embeddedConnection)) {
-                System.out.println("Successfully initialized embedded SQLite database");
-                return manager;
-            }
-        }
-
-        System.out.println("All database connection attempts failed");
-        return null;
     }
 }

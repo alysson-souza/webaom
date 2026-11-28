@@ -342,15 +342,17 @@ class SQLiteDatabaseManagerCrudTest {
     }
 
     @Test
-    void factoryAndSqliteDialectHelpersPreserveCurrentSelectionRules() {
+    void factorySelectsTheDialectByJdbcPrefixAndRejectsUnsupportedUrls() {
         assertInstanceOf(SQLiteDatabaseManager.class, DatabaseManagerFactory.create(null));
         assertInstanceOf(SQLiteDatabaseManager.class, DatabaseManagerFactory.create(""));
         assertInstanceOf(SQLiteDatabaseManager.class, DatabaseManagerFactory.create("JDBC:SQLITE:file.sqlite"));
         assertInstanceOf(PostgreSQLDatabaseManager.class, DatabaseManagerFactory.create("jdbc:postgresql://db/test"));
         assertInstanceOf(MySQLDatabaseManager.class, DatabaseManagerFactory.create("jdbc:mysql://db/test"));
+        assertInstanceOf(
+                PostgreSQLDatabaseManager.class, DatabaseManagerFactory.create("jdbc:postgresql://db/sqlite_archive"));
 
-        // TODO: Review whether an unsupported explicit JDBC URL should silently select an embedded database.
-        assertInstanceOf(SQLiteDatabaseManager.class, DatabaseManagerFactory.create("jdbc:unknown:test"));
+        assertNull(DatabaseManagerFactory.create("jdbc:unknown:test"));
+        assertNull(DatabaseManagerFactory.create("jdbc:h2:mem:mysql"));
 
         assertEquals("'O''Brien'", manager.quoteString("O'Brien"));
         assertEquals("NULL", manager.quoteString(null));

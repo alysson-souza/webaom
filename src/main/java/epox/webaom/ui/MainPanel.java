@@ -1285,7 +1285,17 @@ public class MainPanel extends JPanel
             if (connectionString == null || connectionString.isEmpty()) {
                 connectionString = epox.webaom.db.DatabaseManagerFactory.getEmbeddedConnectionString();
             }
-            AppContext.databaseManager = epox.webaom.db.DatabaseManagerFactory.create(connectionString);
+            epox.webaom.db.DatabaseManager manager = epox.webaom.db.DatabaseManagerFactory.create(connectionString);
+            if (manager == null) {
+                // The address can carry a password, so name only the supported types.
+                println(HyperlinkBuilder.formatAsError("Unsupported database address. WebAOM supports "
+                        + "jdbc:sqlite:, jdbc:postgresql: and jdbc:mysql: addresses."));
+                databasePathField.setEnabled(true);
+                workerThread = null;
+                guiUpdateTimer.start();
+                return;
+            }
+            AppContext.databaseManager = manager;
 
             // Set load all jobs based on checkbox
             boolean loadCompleted = altViewPanel.getLoadAllJobsCheckbox().isSelected();
