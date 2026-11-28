@@ -1977,6 +1977,14 @@ public final class CliApplication implements AutoCloseable {
                 continue;
             }
             result.job = job;
+            if (!isIdentified(job) && storedAsUnknown(job)) {
+                result.hashes = jobHashes(job);
+                result.status = CliFileResult.Status.UNKNOWN;
+                result.message = "AniDB had no such file when WebAOM last looked it up. Run `"
+                        + LaunchedCommand.command("identify --refresh") + "` to look it up again.";
+                output.emit(result);
+                continue;
+            }
             if (!isIdentified(job)) {
                 result.status = CliFileResult.Status.NOT_CACHED;
                 result.message = "WebAOM has no identification stored for this file. Run `"
@@ -1989,6 +1997,11 @@ public final class CliApplication implements AutoCloseable {
             output.emit(result);
         }
         return results;
+    }
+
+    /** Whether the database holds AniDB's answer that it has no such file. */
+    private static boolean storedAsUnknown(Job job) {
+        return job.storedStatus >= 0 && (job.storedStatus & Job.F_UNK) == Job.F_UNK;
     }
 
     static boolean canContinueAfterIdentify(CliFileResult result, boolean readOnly) {

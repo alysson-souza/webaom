@@ -194,6 +194,7 @@ public class JobList {
         if (filePathSet.add(file) || !isMoveDestination(file)) {
             Job job = new Job(file, Job.HASHWAIT);
             int status = AppContext.databaseManager.getJob(job, false);
+            job.storedStatus = status;
             if (status >= 0 && job.anidbFile != null) {
                 AppContext.cache.gatherInfo(job, true);
                 job.setStatus(status, false);

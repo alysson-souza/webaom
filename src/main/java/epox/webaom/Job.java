@@ -79,6 +79,13 @@ public class Job {
     public int mylistId = 0;
     public int fileIdOverride = 0;
     public boolean isFresh = true;
+    /**
+     * The status the database held when {@link JobList#add(File)} loaded this job, or -1 for a job it didn't hold.
+     * A job stored without an AniDB file starts over instead of taking that status, so this is where a file AniDB
+     * last answered as unknown is still told apart.
+     */
+    public int storedStatus = -1;
+
     public long fileSize;
     /**
      * The file's modification time, in epoch milliseconds, when its hashes were taken; 0 when unknown, as for

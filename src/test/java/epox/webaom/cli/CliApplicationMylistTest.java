@@ -213,6 +213,28 @@ class CliApplicationMylistTest {
     }
 
     @Test
+    void statusOfAFileStoredAsUnknownToAniDBIsUnknown() throws Exception {
+        when(AppContext.databaseManager.getJob(any(Job.class), eq(false))).thenAnswer(invocation -> {
+            Job job = invocation.getArgument(0);
+            job.fileModifiedTime = job.currentFile.lastModified();
+            job.ed2kHash = "stored-ed2k";
+            return Job.UNKNOWN;
+        });
+        AniDBFileClient client = mock(AniDBFileClient.class);
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.STATUS,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.UNKNOWN, result.status);
+        verify(client, never()).connect();
+    }
+
+    @Test
     void mylistWritesAskForALoginBeforeTouchingAnyFile() throws Exception {
         AppContext.userPass.username = null;
         AppContext.userPass.password = null;
