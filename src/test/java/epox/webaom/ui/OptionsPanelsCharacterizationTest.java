@@ -94,18 +94,18 @@ class OptionsPanelsCharacterizationTest {
     }
 
     @Test
-    void miscEnabledStateControlsHashInputsButLeavesPanelAndEd2kStateStable() {
+    void miscEnabledStateControlsPanelAndHashInputsButKeepsEd2kDisabled() {
         MiscOptionsPanel panel = new MiscOptionsPanel();
 
         panel.setEnabled(false);
 
-        // TODO: Review whether setEnabled should also update the panel's own enabled property.
-        assertTrue(panel.isEnabled());
+        assertFalse(panel.isEnabled());
         assertFalse(panel.hashDirectoriesField.isEnabled());
         assertFalse(panel.hashCheckBoxes[MiscOptionsPanel.HASH_CRC32].isEnabled());
         assertFalse(panel.hashCheckBoxes[MiscOptionsPanel.HASH_ED2K].isEnabled());
 
         panel.setEnabled(true);
+        assertTrue(panel.isEnabled());
         assertTrue(panel.hashDirectoriesField.isEnabled());
         assertTrue(panel.hashCheckBoxes[MiscOptionsPanel.HASH_CRC32].isEnabled());
         assertFalse(panel.hashCheckBoxes[MiscOptionsPanel.HASH_ED2K].isEnabled());
