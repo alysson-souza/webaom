@@ -170,7 +170,7 @@ class DiskIOManagerCharacterizationTest {
         assertEquals(target, job.currentFile);
         assertNull(job.targetFile);
         assertTrue(target.isFile());
-        assertTrue(targetDirectory.resolve("renamed.srt").toFile().isFile());
+        assertTrue(targetDirectory.resolve("renamed.en.srt").toFile().isFile());
         assertFalse(source.exists());
         verify(gui).println(contains("Renamed sibling"));
     }

@@ -624,24 +624,10 @@ public class DiskIOManager implements Runnable {
     }
 
     private void copySiblingFiles(File sourceFile, File destinationFile) {
-        File sourceParent = sourceFile.getParentFile();
         File destParent = destinationFile.getParentFile();
-        String sourceFileName = sourceFile.getName();
-        int dotIndex = sourceFileName.lastIndexOf('.');
-        String sourceFileBaseName = dotIndex > 0 ? sourceFileName.substring(0, dotIndex) : sourceFileName;
-
-        File[] siblings = sourceParent.listFiles(f -> {
-            String name = f.getName();
-            return name.startsWith(sourceFileBaseName) && !name.equals(sourceFileName);
-        });
-
-        if (siblings == null || siblings.length == 0) {
-            return;
-        }
-
-        for (File sibling : siblings) {
-            File destSibling =
-                    new File(destParent, JobManager.siblingDestinationName(sibling.getName(), destinationFile));
+        for (File sibling : JobManager.siblingFiles(sourceFile)) {
+            File destSibling = new File(
+                    destParent, JobManager.siblingDestinationName(sibling.getName(), sourceFile, destinationFile));
             if (destSibling.exists()) {
                 continue;
             }

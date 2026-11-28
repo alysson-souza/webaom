@@ -496,23 +496,10 @@ public final class JobManager {
     }
 
     public static void moveSiblingFiles(File sourceFile, File destinationFile) {
-        File sourceParent = sourceFile.getParentFile();
         File destParent = destinationFile.getParentFile();
-        String sourceFileName = sourceFile.getName();
-        int dotIndex = sourceFileName.lastIndexOf('.');
-        String sourceFileBaseName = dotIndex > 0 ? sourceFileName.substring(0, dotIndex) : sourceFileName;
-
-        File[] siblings = sourceParent.listFiles(f -> {
-            String name = f.getName();
-            return name.startsWith(sourceFileBaseName) && !name.equals(sourceFileName);
-        });
-
-        if (siblings == null || siblings.length == 0) {
-            return;
-        }
-
-        for (File sibling : siblings) {
-            File destSibling = new File(destParent, siblingDestinationName(sibling.getName(), destinationFile));
+        for (File sibling : siblingFiles(sourceFile)) {
+            File destSibling =
+                    new File(destParent, siblingDestinationName(sibling.getName(), sourceFile, destinationFile));
             if (destSibling.exists()) {
                 continue;
             }
@@ -526,18 +513,32 @@ public final class JobManager {
     }
 
     /**
-     * Names a sibling such as {@code episode.srt} after the renamed file, keeping the sibling's extension. A sibling
-     * without an extension keeps its name.
+     * Lists the files that belong with a file being renamed or moved: those named after its base name followed by a
+     * dot, such as {@code episode.srt} and {@code episode.en.srt} for {@code episode.mkv}. Files of other episodes
+     * that only start with the same text, such as {@code episode 10.srt}, are not included.
      */
-    static String siblingDestinationName(String siblingName, File destinationFile) {
-        int extIndex = siblingName.lastIndexOf('.');
-        if (extIndex <= 0) {
-            return siblingName;
-        }
-        String destinationName = destinationFile.getName();
-        int destinationDot = destinationName.lastIndexOf('.');
-        String destinationBase = destinationDot > 0 ? destinationName.substring(0, destinationDot) : destinationName;
-        return destinationBase + siblingName.substring(extIndex);
+    static File[] siblingFiles(File sourceFile) {
+        String sourceFileName = sourceFile.getName();
+        String siblingPrefix = baseNameOf(sourceFileName) + ".";
+        File[] siblings = sourceFile.getParentFile().listFiles(f -> {
+            String name = f.getName();
+            return name.startsWith(siblingPrefix) && !name.equals(sourceFileName);
+        });
+        return siblings == null ? new File[0] : siblings;
+    }
+
+    /**
+     * Names a sibling such as {@code episode.en.srt} after the renamed file, keeping everything that follows the
+     * source's base name.
+     */
+    static String siblingDestinationName(String siblingName, File sourceFile, File destinationFile) {
+        String suffix = siblingName.substring(baseNameOf(sourceFile.getName()).length());
+        return baseNameOf(destinationFile.getName()) + suffix;
+    }
+
+    private static String baseNameOf(String fileName) {
+        int dotIndex = fileName.lastIndexOf('.');
+        return dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName;
     }
 
     private static String getBaseName(File file) {
