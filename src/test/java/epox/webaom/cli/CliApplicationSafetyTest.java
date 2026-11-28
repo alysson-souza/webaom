@@ -211,13 +211,12 @@ class CliApplicationSafetyTest {
     }
 
     @Test
-    void persistenceFailurePreventsMutationsButStillAllowsReadOnlyStatus() {
+    void persistenceFailurePreventsMutations() {
         CliFileResult result = new CliFileResult(temporaryDirectory.resolve("source.mkv"));
         result.status = CliFileResult.Status.IDENTIFIED;
         CliApplication.recordPersistenceResult(result, false);
 
-        assertFalse(CliApplication.canContinueAfterIdentify(result, false));
-        assertTrue(CliApplication.canContinueAfterIdentify(result, true));
+        assertFalse(CliApplication.canContinueAfterIdentify(result));
 
         result.status = CliFileResult.Status.MOVE_PLANNED;
         assertFalse(CliApplication.canApplyMove(result));

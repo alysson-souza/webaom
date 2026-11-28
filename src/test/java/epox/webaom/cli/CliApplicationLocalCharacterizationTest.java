@@ -106,8 +106,7 @@ class CliApplicationLocalCharacterizationTest {
         assertTrue(failed.failed());
         assertTrue(firstMessage.startsWith("Identified from cache."));
         assertEquals(firstMessage, failed.message);
-        assertFalse(CliApplication.canContinueAfterIdentify(failed, false));
-        assertTrue(CliApplication.canContinueAfterIdentify(failed, true));
+        assertFalse(CliApplication.canContinueAfterIdentify(failed));
     }
 
     @Test

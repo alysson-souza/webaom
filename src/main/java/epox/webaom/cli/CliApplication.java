@@ -762,7 +762,7 @@ public final class CliApplication implements AutoCloseable {
                 mode == ProcessMode.PREVIEW ? null : "No MyList changes or moves started.");
         for (CliFileResult result : results) {
             result.steps = new CliFileResult.Steps();
-            result.steps.identify = canContinueAfterIdentify(result, false)
+            result.steps.identify = canContinueAfterIdentify(result)
                     ? MATCHED
                     : result.status == CliFileResult.Status.UNKNOWN ? "unknown" : "failed";
         }
@@ -1111,7 +1111,7 @@ public final class CliApplication implements AutoCloseable {
     private static void planDestinations(
             List<CliFileResult> results, Rules effectiveRules, boolean includeMoveRules, boolean apply) {
         for (CliFileResult result : results) {
-            if (!canContinueAfterIdentify(result, false)) {
+            if (!canContinueAfterIdentify(result)) {
                 continue;
             }
             try {
@@ -1899,7 +1899,7 @@ public final class CliApplication implements AutoCloseable {
         Mylist newEntry = mylistDefaults(overrides);
         return applyPlan(
                 results,
-                result -> canContinueAfterIdentify(result, false),
+                result -> canContinueAfterIdentify(result),
                 result -> writeMylist(action, result, newEntry, overrides),
                 output);
     }
@@ -2008,8 +2008,8 @@ public final class CliApplication implements AutoCloseable {
         return job.storedStatus >= 0 && (job.storedStatus & Job.F_UNK) == Job.F_UNK;
     }
 
-    static boolean canContinueAfterIdentify(CliFileResult result, boolean readOnly) {
-        return result.status == CliFileResult.Status.IDENTIFIED && (readOnly || !result.failed());
+    static boolean canContinueAfterIdentify(CliFileResult result) {
+        return result.status == CliFileResult.Status.IDENTIFIED && !result.failed();
     }
 
     static boolean canApplyMove(CliFileResult result) {
