@@ -147,13 +147,15 @@ class AnimeTest {
     }
 
     @Test
-    void outOfRangeEpisodeCurrentlyFillsTheNextAvailableSlot() {
+    void outOfRangeEpisodeLeavesEveryOtherEpisodeUnmarked() {
         Anime anime = anime(11, 3, 3);
+        anime.episodeProgress.set(3, true);
 
         anime.registerEpisode(episode("9", "Episode 9"), true);
+        assertEquals("001", anime.episodeProgress.toString());
 
-        // TODO: Review whether an out-of-range episode should mark episode one through the fill fallback.
-        assertEquals("100", anime.episodeProgress.toString());
+        anime.registerEpisode(episode("9", "Episode 9"), false);
+        assertEquals("001", anime.episodeProgress.toString());
     }
 
     @Test

@@ -60,32 +60,6 @@ public class EpisodeProgress {
     }
 
     /**
-     * Marks the next unwatched episode as watched (left-to-right),
-     * or unmarks the last watched episode (right-to-left).
-     *
-     * @param shouldSet true to set next unset bit, false to unset last set bit
-     * @return true if a bit was changed
-     */
-    public boolean fill(boolean shouldSet) {
-        if (shouldSet) {
-            int nextClear = bitSet.nextClearBit(0);
-            if (nextClear < episodeCount) {
-                bitSet.set(nextClear);
-                return true;
-            }
-            return false;
-        } else {
-            for (int i = episodeCount - 1; i >= 0; i--) {
-                if (bitSet.get(i)) {
-                    bitSet.clear(i);
-                    return true;
-                }
-            }
-            return false;
-        }
-    }
-
-    /**
      * Counts total watched episodes.
      */
     public int countSetBits() {

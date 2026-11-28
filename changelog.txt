@@ -55,6 +55,7 @@ Unreleased:
 *A damaged last entry in the saved character replacements is skipped and the other replacements are kept. Before, the command line stopped with an error, and the desktop app dropped all your replacements and skipped the settings loaded after them.
 *A file whose AniDB dub language is a "dual (" entry missing its closing bracket is now identified and loaded normally, instead of failing with an error.
 *Desktop app: for an anime whose year is unknown, the year link on the file information page now opens the AniDB anime list instead of a search for year 0.
+*Desktop app: in the alternate view, a file whose episode number is beyond the anime's episode count no longer counts as some other episode you are missing, which made the completion and missing-episode columns wrong.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

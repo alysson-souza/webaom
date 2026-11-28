@@ -124,14 +124,11 @@ public class Anime extends AniDBEntity {
                 + S + englishTitle + S + categories + S + endYear;
     }
 
-    private void setOrFill(int episodeNumber, boolean value) {
-        if (!episodeProgress.set(episodeNumber, value)) {
-            if (episodeNumber > (episodeCount > 0 ? episodeCount : latestEpisode)) {
-                if (!episodeProgress.fill(value)) {
-                    warn("@ Completion " + (value ? "over" : "under") + "flow: " + this + " [" + type + "] epno="
-                            + episodeNumber);
-                }
-            }
+    private void setEpisode(int episodeNumber, boolean value) {
+        if (!episodeProgress.set(episodeNumber, value)
+                && episodeNumber > (episodeCount > 0 ? episodeCount : latestEpisode)) {
+            // An episode beyond the known count has no slot; marking another episode instead would misreport progress.
+            warn("@ Episode beyond the episode count: " + this + " [" + type + "] epno=" + episodeNumber);
         }
     }
 
@@ -154,7 +151,7 @@ public class Anime extends AniDBEntity {
     public void registerEpisode(Episode episode, boolean watched) {
         if (Character.isDigit(episode.num.charAt(0))) {
             try {
-                setOrFill(Integer.parseInt(episode.num), watched);
+                setEpisode(Integer.parseInt(episode.num), watched);
             } catch (NumberFormatException ex) {
                 String[] commaParts = episode.num.split(",");
                 for (int i = 0; i < commaParts.length; i++) {
@@ -162,11 +159,11 @@ public class Anime extends AniDBEntity {
                     switch (rangeParts.length) {
                         case 2:
                             for (int j = Integer.parseInt(rangeParts[0]); j <= Integer.parseInt(rangeParts[1]); j++) {
-                                setOrFill(j, watched);
+                                setEpisode(j, watched);
                             }
                             break;
                         case 1:
-                            setOrFill(Integer.parseInt(rangeParts[0]), watched);
+                            setEpisode(Integer.parseInt(rangeParts[0]), watched);
                             break;
                         default:
                             warn("@ Anime.registerEpisode: Unexpected epno format!");
