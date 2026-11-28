@@ -168,17 +168,21 @@ class OptionsPanelsCharacterizationTest {
     }
 
     @Test
-    void connectionEnabledStateLeavesKeepAliveControlEnabled() {
+    void connectionEnabledStateFreezesEverySettingIncludingKeepAlive() {
         ConnectionOptionsPanel panel = new ConnectionOptionsPanel();
         JCheckBox keepAlive = components(panel, JCheckBox.class).getFirst();
 
         panel.setEnabled(false);
 
+        assertFalse(panel.isEnabled());
         assertFalse(panel.hostTextField.isEnabled());
         assertFalse(panel.remotePortTextField.isEnabled());
         assertFalse(panel.localPortTextField.isEnabled());
         assertFalse(panel.pingButton.isEnabled());
-        // TODO: Review whether disabling connection settings should also disable Keep-Alive.
+        assertFalse(keepAlive.isEnabled());
+
+        panel.setEnabled(true);
+        assertTrue(panel.isEnabled());
         assertTrue(keepAlive.isEnabled());
 
         JSlider timeout = components(panel, JSlider.class).stream()

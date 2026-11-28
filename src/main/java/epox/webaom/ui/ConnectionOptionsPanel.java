@@ -156,6 +156,8 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
         pingButton.setEnabled(enabled);
         timeoutSlider.setEnabled(enabled);
         delaySlider.setEnabled(enabled);
+        natKeepAliveCheckbox.setEnabled(enabled);
+        super.setEnabled(enabled);
     }
 
     public void saveOptions(Options options) {
