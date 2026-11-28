@@ -83,6 +83,7 @@ Unreleased:
 *With Keep-Alive on, the keep-alive ping now waits for the request being answered and keeps to the delay between requests. Before, it could go out in the middle of another request and mix up their replies.
 *A hidden file whose whole name looks like an extension, such as ".mkv", is no longer picked up as a video when adding files or scanning a folder.
 *Command line: `doctor` no longer creates an empty database when WebAOM has none yet. It reports that there is none and where it will be created.
+*Command line: `doctor`, `jobs list`, `jobs show` and `mylist status` no longer upgrade a database made by an older WebAOM, so that version can still open it. `doctor` says when the database will be upgraded by the next command that saves something, or by the desktop app.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

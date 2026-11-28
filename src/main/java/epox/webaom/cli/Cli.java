@@ -364,11 +364,24 @@ public final class Cli implements Callable<Integer> {
         return application;
     }
 
-    /** Opens for a command that only reads the database, without creating one that doesn't exist yet. */
+    /** Opens for a command that only reads the database, leaving it as it is and creating none. */
     private CliApplication openForReading() throws CliException {
+        return openStored(true);
+    }
+
+    /** Opens for a command that changes only what is stored, without creating a database that doesn't exist yet. */
+    private CliApplication openExisting() throws CliException {
+        return openStored(false);
+    }
+
+    private CliApplication openStored(boolean readOnly) throws CliException {
         CliApplication application = open(false);
         try {
-            application.openDatabaseForReading();
+            if (readOnly) {
+                application.openDatabaseForReading();
+            } else {
+                application.openExistingDatabase();
+            }
         } catch (CliException exception) {
             application.close();
             throw exception;
@@ -1203,7 +1216,7 @@ public final class Cli implements Callable<Integer> {
         @Override
         public Integer call() throws Exception {
             Cli root = root();
-            try (CliApplication application = root.openForReading()) {
+            try (CliApplication application = root.openExisting()) {
                 CliOutput output = root.output(spec);
                 StoredJobs stored = StoredJobs.read();
                 boolean failed = false;

@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import epox.webaom.data.Group;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -167,6 +168,89 @@ class SQLiteDatabaseManagerMigrationTest {
                 ResultSet rs = statement.executeQuery("select ver from vtb")) {
             assertTrue(rs.next());
             assertEquals(6, rs.getInt(1), "A failed migration must leave the recorded version untouched");
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_olderDatabase_reportsBothVersionsAndChangesNothing() throws Exception {
+        Path dbPath = tempDir.resolve("read-v6.sqlite");
+        createLegacyV6Database(dbPath);
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+        assertTrue(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertTrue(manager.isConnected());
+        assertEquals(6, manager.getStoredSchemaVersion());
+        assertEquals(9, manager.getSupportedSchemaVersion());
+        assertFalse(manager.update(0, new Group(5), DatabaseManager.INDEX_GROUP));
+        manager.shutdown();
+
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement()) {
+            try (ResultSet rs = statement.executeQuery("select ver from vtb")) {
+                assertTrue(rs.next());
+                assertEquals(6, rs.getInt(1));
+            }
+            try (ResultSet rs = statement.executeQuery("select count(*) from gtb")) {
+                assertTrue(rs.next());
+                assertEquals(0, rs.getInt(1));
+            }
+            try (ResultSet rs = statement.executeQuery("PRAGMA table_info('jtb')")) {
+                while (rs.next()) {
+                    assertFalse(rs.getString("name").equals("jobs_visible"), "jtb was migrated");
+                }
+            }
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_preV4Database_refusesAsAnUpgradeWithoutConsent() throws Exception {
+        Path dbPath = tempDir.resolve("read-pre-v4.sqlite");
+        createPreV4Database(dbPath);
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+        manager.setLegacySchemaUpgradeConfirmationSource(() -> true);
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertTrue(manager.isLegacySchemaUpgradeDeclined());
+        assertEquals(3, manager.getStoredSchemaVersion());
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement();
+                ResultSet rs = statement.executeQuery("select ver from vtb")) {
+            assertTrue(rs.next());
+            assertEquals(3, rs.getInt(1));
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_futureDatabase_refusesAndWarns() throws Exception {
+        Path dbPath = tempDir.resolve("read-future.sqlite");
+        createFutureVersionDatabase(dbPath, 10);
+
+        CapturingSQLiteDatabaseManager manager = new CapturingSQLiteDatabaseManager();
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertTrue(manager.hasUnsupportedFutureSchema());
+        assertEquals(10, manager.warnedDetectedVersion);
+    }
+
+    @Test
+    void initializeWithoutMigrating_databaseWithoutSchema_opensNothingAndCreatesNoSchema() throws Exception {
+        Path dbPath = tempDir.resolve("read-empty.sqlite");
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("CREATE TABLE unrelated (id INTEGER)");
+        }
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+        assertTrue(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertFalse(manager.isConnected());
+        assertEquals(DatabaseManager.NO_SCHEMA, manager.getStoredSchemaVersion());
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement();
+                ResultSet rs = statement.executeQuery("select count(*) from sqlite_master where name='vtb'")) {
+            assertTrue(rs.next());
+            assertEquals(0, rs.getInt(1));
         }
     }
 

@@ -58,6 +58,13 @@ public abstract class DatabaseManager {
     /** Total count of cache indices (array size). */
     public static final int INDEX_COUNT = 5;
 
+    /** {@link #getStoredSchemaVersion()} of a database that holds no WebAOM schema. */
+    public static final int NO_SCHEMA = -1;
+    /** The schema version found in a database from before the migration chain (the {@code mylist} table). */
+    private static final int UNMIGRATABLE_SCHEMA = -2;
+    /** A schema older than this is upgraded only with the user's consent. */
+    private static final int OLDEST_SCHEMA_UPGRADED_WITHOUT_CONSENT = 4;
+
     /** SQL query for loading jobs with file, episode, and directory data. */
     protected static final String SQL_JOB_QUERY =
             "select d.name,j.name,j.status,j.jobs_visible,j.alt_visible,j.orig,j.ed2k,j.md5,j.sha1,j.tth,"
@@ -88,6 +95,10 @@ public abstract class DatabaseManager {
     private boolean legacySchemaUpgradeDeclined = false;
     private String schemaFailureDetail;
     private boolean schemaWasCreated = false;
+    private int storedSchemaVersion = NO_SCHEMA;
+    /** Opened by {@link #initializeWithoutMigrating}: the schema is the stored one, and nothing is written. */
+    private boolean readOnly = false;
+
     private boolean uiPromptsAvailable = true;
     private BooleanSupplier legacySchemaUpgradeConfirmationSource;
 
@@ -162,11 +173,7 @@ public abstract class DatabaseManager {
         if (isInitialized) {
             return false;
         }
-        unsupportedFutureSchemaDetected = false;
-        unsupportedLegacySchemaDetected = false;
-        legacySchemaUpgradeDeclined = false;
-        schemaFailureDetail = null;
-        schemaWasCreated = false;
+        resetSchemaState();
         try {
             parseConnectionString(databaseString);
 
@@ -191,6 +198,64 @@ public abstract class DatabaseManager {
             AppContext.dialog("Database:", e.toString());
         }
         return false;
+    }
+
+    /**
+     * Opens an existing database to read it, leaving it exactly as it is: its schema is checked but never created
+     * or migrated, and the methods that write refuse. A schema older than this build's is read as its migrations
+     * would leave it, so {@link #getStoredSchemaVersion()} can be below {@link #getSupportedSchemaVersion()}.
+     *
+     * <p>Returns false when the database cannot be read as it is; the reasons are reported as for
+     * {@link #initialize(String)}, with a pre-v4 schema reported as an upgrade without consent. A database holding
+     * no WebAOM schema stores nothing: it is closed again, {@link #isConnected()} stays false, and this returns
+     * true with the stored version {@link #NO_SCHEMA}.
+     */
+    public boolean initializeWithoutMigrating(String databaseString) {
+        if (isInitialized) {
+            return false;
+        }
+        resetSchemaState();
+        try {
+            parseConnectionString(databaseString);
+            if (!connect()) {
+                return false;
+            }
+            storedSchemaVersion = detectSchemaVersion();
+            int supportedVersion = getSupportedSchemaVersion();
+            boolean readable = false;
+            if (storedSchemaVersion == NO_SCHEMA) {
+                log("No WebAOM schema found; nothing is stored");
+            } else if (storedSchemaVersion > supportedVersion) {
+                rejectFutureSchema(storedSchemaVersion, supportedVersion);
+            } else if (storedSchemaVersion >= OLDEST_SCHEMA_UPGRADED_WITHOUT_CONSENT) {
+                readable = true;
+            } else if (storedSchemaVersion != UNMIGRATABLE_SCHEMA) {
+                legacySchemaUpgradeDeclined = true;
+            }
+            if (!readable) {
+                shutdown();
+                return storedSchemaVersion == NO_SCHEMA;
+            }
+            readOnly = true;
+            isInitialized = true;
+            log("Opened schema version " + storedSchemaVersion + " without migrating it");
+            return true;
+        } catch (Exception e) {
+            schemaFailureDetail = e.getMessage();
+            log("Database check failed: " + e.getMessage());
+            shutdown();
+        }
+        return false;
+    }
+
+    private void resetSchemaState() {
+        unsupportedFutureSchemaDetected = false;
+        unsupportedLegacySchemaDetected = false;
+        legacySchemaUpgradeDeclined = false;
+        schemaFailureDetail = null;
+        schemaWasCreated = false;
+        storedSchemaVersion = NO_SCHEMA;
+        readOnly = false;
     }
 
     protected void parseConnectionString(String databaseString) {
@@ -285,23 +350,14 @@ public abstract class DatabaseManager {
     protected boolean updateSchema() {
         log("Checking database schema...");
         try {
-            // Check for ancient legacy schema (mylist table from ~2005)
-            ResultSet rs = query("select state from mylist where lid=0", true);
-            if (rs != null && rs.next()) {
-                log("Detected legacy database schema (mylist table) - too old to migrate");
-                markUnsupportedLegacySchema();
-                rs.close();
+            int version = detectSchemaVersion();
+            storedSchemaVersion = version;
+            if (version == UNMIGRATABLE_SCHEMA) {
                 return false;
             }
-            if (rs != null) rs.close();
-
-            // Check current schema version
-            rs = query("select ver from vtb", true);
             String[] sqlFiles = getSqlFiles();
 
-            if (rs != null && rs.next()) {
-                int version = rs.getInt(1);
-                rs.close();
+            if (version != NO_SCHEMA) {
                 log("Detected existing database with schema version " + version);
 
                 if (!validateExistingSchemaVersion(version)) {
@@ -316,7 +372,6 @@ public abstract class DatabaseManager {
                     }
                 });
             } else {
-                if (rs != null) rs.close();
                 // New database - use schema file at index 0
                 log("No existing database found, creating new schema...");
                 log("Using schema file: " + sqlFiles[0]);
@@ -331,6 +386,31 @@ public abstract class DatabaseManager {
         }
         log("Database schema is up to date");
         return true;
+    }
+
+    /**
+     * The schema version the database records, {@link #NO_SCHEMA} when it holds none, or
+     * {@link #UNMIGRATABLE_SCHEMA} (marked as such) when it predates the migration chain.
+     */
+    private int detectSchemaVersion() throws SQLException {
+        // Check for ancient legacy schema (mylist table from ~2005)
+        ResultSet legacy = query("select state from mylist where lid=0", true);
+        if (legacy != null) {
+            try (legacy) {
+                if (legacy.next()) {
+                    log("Detected legacy database schema (mylist table) - too old to migrate");
+                    markUnsupportedLegacySchema();
+                    return UNMIGRATABLE_SCHEMA;
+                }
+            }
+        }
+        ResultSet version = query("select ver from vtb", true);
+        if (version == null) {
+            return NO_SCHEMA;
+        }
+        try (version) {
+            return version.next() ? version.getInt(1) : NO_SCHEMA;
+        }
     }
 
     /** Hook for dialects that must rewrite the shipped schema SQL. */
@@ -435,24 +515,37 @@ public abstract class DatabaseManager {
         return schemaWasCreated;
     }
 
-    protected int getSupportedSchemaVersion() {
+    /** The schema version this build creates and migrates to. */
+    public int getSupportedSchemaVersion() {
         return getSqlFiles().length - 1;
+    }
+
+    /**
+     * The schema version the database recorded when it was last opened, before any migration, or {@link #NO_SCHEMA}
+     * when it held none.
+     */
+    public int getStoredSchemaVersion() {
+        return storedSchemaVersion;
     }
 
     protected boolean validateExistingSchemaVersion(int version) {
         int supportedVersion = getSupportedSchemaVersion();
         if (version > supportedVersion) {
-            unsupportedFutureSchemaDetected = true;
-            log("Detected newer database schema version " + version
-                    + " but this build only supports up to schema version " + supportedVersion);
-            showFutureSchemaWarning(version, supportedVersion);
+            rejectFutureSchema(version, supportedVersion);
             return false;
         }
-        if (version < 4 && !confirmLegacySchemaUpgrade()) {
+        if (version < OLDEST_SCHEMA_UPGRADED_WITHOUT_CONSENT && !confirmLegacySchemaUpgrade()) {
             legacySchemaUpgradeDeclined = true;
             return false;
         }
         return true;
+    }
+
+    private void rejectFutureSchema(int version, int supportedVersion) {
+        unsupportedFutureSchemaDetected = true;
+        log("Detected newer database schema version " + version + " but this build only supports up to schema version "
+                + supportedVersion);
+        showFutureSchemaWarning(version, supportedVersion);
     }
 
     /**
@@ -566,6 +659,10 @@ public abstract class DatabaseManager {
                 return directoryId;
             }
             if (rs != null) rs.close();
+            if (readOnly) {
+                // Nothing is stored under a directory the database doesn't know.
+                return -1;
+            }
 
             // Insert new directory
             log("} insert into dtb (name) values ('" + escapedPath + "')");
@@ -636,6 +733,33 @@ public abstract class DatabaseManager {
         return null;
     }
 
+    /**
+     * {@link #SQL_JOB_QUERY} for the schema the open database has. One opened without migrating can be older than
+     * the query expects; each column a missing migration adds is read as the value that migration gives every
+     * existing row. A migration that adds a column the query selects must be added here as well.
+     */
+    private String jobQuery() {
+        if (!readOnly || storedSchemaVersion >= getSupportedSchemaVersion()) {
+            return SQL_JOB_QUERY;
+        }
+        List<String> addedJobColumns = new ArrayList<>();
+        if (storedSchemaVersion < 7) {
+            addedJobColumns.add("1 as jobs_visible");
+            addedJobColumns.add("1 as alt_visible");
+        }
+        if (storedSchemaVersion < 8) {
+            addedJobColumns.add("null as remote_uri");
+        }
+        if (storedSchemaVersion < 9) {
+            // An integer null, so that comparing it with a time is valid in every dialect.
+            addedJobColumns.add("nullif(0,0) as mtime");
+        }
+        String jobs =
+                addedJobColumns.isEmpty() ? "jtb" : "(select *," + String.join(",", addedJobColumns) + " from jtb)";
+        String files = storedSchemaVersion < 5 ? "(select *,'' as ext from ftb)" : "ftb";
+        return SQL_JOB_QUERY.replace("jtb j,ftb f", jobs + " j," + files + " f");
+    }
+
     public synchronized int getJob(Job job, boolean useEd2k) {
         if (!isInitialized) {
             return -1;
@@ -644,7 +768,7 @@ public abstract class DatabaseManager {
             ResultSet rs;
             if (useEd2k) {
                 rs = query(
-                        SQL_JOB_QUERY + " and j.size=" + job.currentFile.length() + " and j.ed2k="
+                        jobQuery() + " and j.size=" + job.currentFile.length() + " and j.ed2k="
                                 + quoteString(job.ed2kHash),
                         false);
             } else {
@@ -653,7 +777,7 @@ public abstract class DatabaseManager {
                 // any row whose time matches, and the caller decides whether to re-hash.
                 int directoryId = getDirectoryId(job.currentFile.getParent());
                 rs = query(
-                        SQL_JOB_QUERY + " and j.size=" + job.currentFile.length() + " and j.name="
+                        jobQuery() + " and j.size=" + job.currentFile.length() + " and j.name="
                                 + quoteString(job.currentFile.getName()) + " and j.did=" + directoryId
                                 + " and (j.mtime is null or j.mtime=" + job.currentFile.lastModified() + ")"
                                 + " order by case when j.mtime is null then 1 else 0 end",
@@ -701,7 +825,7 @@ public abstract class DatabaseManager {
      * into {@link AppContext#jobs} or reconnecting remote files. Returns null when the database cannot be queried.
      */
     public List<Job> readListedJobs() {
-        return readJobs(SQL_JOB_QUERY + " and j.jobs_visible<>0 ORDER BY j.time");
+        return readJobs(jobQuery() + " and j.jobs_visible<>0 ORDER BY j.time");
     }
 
     /** Reads the saved jobs, or returns null when the database cannot be queried. */
@@ -709,8 +833,8 @@ public abstract class DatabaseManager {
         log("Loading jobs from database (loadAllJobs=" + loadAllJobs + ")...");
         return readJobs(
                 loadAllJobs
-                        ? SQL_JOB_QUERY + " ORDER BY j.time"
-                        : SQL_JOB_QUERY + " and (j.status!=" + Job.FINISHED + " or j.alt_visible<>0) ORDER BY j.time");
+                        ? jobQuery() + " ORDER BY j.time"
+                        : jobQuery() + " and (j.status!=" + Job.FINISHED + " or j.alt_visible<>0) ORDER BY j.time");
     }
 
     private synchronized List<Job> readJobs(String sql) {
@@ -791,7 +915,7 @@ public abstract class DatabaseManager {
     }
 
     public synchronized boolean removeJob(Job job) {
-        if (!hasPersistentJobIdentity(job)) {
+        if (readOnly || !hasPersistentJobIdentity(job)) {
             return false;
         }
         try (PreparedStatement ps = connection.prepareStatement("delete from jtb where size=? and ed2k=?")) {
@@ -805,7 +929,7 @@ public abstract class DatabaseManager {
     }
 
     public synchronized boolean updateJobVisibility(Job job) {
-        if (!hasPersistentJobIdentity(job)) {
+        if (readOnly || !hasPersistentJobIdentity(job)) {
             return false;
         }
         if (!job.isJobsVisible() && !job.isAltVisible()) {
@@ -836,7 +960,7 @@ public abstract class DatabaseManager {
     }
 
     public synchronized boolean update(int entityId, Object dataObject, int entityType) {
-        if (!isInitialized) {
+        if (!isInitialized || readOnly) {
             return false;
         }
         try {

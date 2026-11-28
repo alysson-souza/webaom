@@ -34,6 +34,8 @@ import java.sql.Statement;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CliJobsTest {
     private static final String NARUTO_ED2K = "a448017aaf21d8525fc10ae87aa6729d";
@@ -235,6 +237,48 @@ class CliJobsTest {
         assertFalse(Files.exists(absent.getParent()), "the reading commands created " + absent.getParent());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {4, 6, 8})
+    void theReadingCommandsReadAnOlderSchemaWithoutUpgradingIt(int version) throws Exception {
+        downgradeTo(version);
+        Path unseen = Files.writeString(
+                Files.createDirectory(temporaryDirectory.resolve("unseen")).resolve("unseen.mkv"), "new");
+        int directories = count("select count(*) from dtb");
+
+        Invocation list = jobs("list", "--format", "json");
+        Invocation show = jobs("show", NARUTO_ED2K);
+        Invocation status = invoke(
+                "mylist",
+                "status",
+                naruto.toString(),
+                unseen.toString(),
+                "--format",
+                "json",
+                "--config",
+                config.toString());
+
+        assertEquals(0, list.exitCode(), list.err());
+        assertTrue(list.out().contains("\"id\":\"" + NARUTO_ED2K + "\""), list.out());
+        assertTrue(list.out().contains("\"id\":\"" + UNKNOWN_ED2K + "\""), list.out());
+        assertEquals(0, show.exitCode(), show.err());
+        assertTrue(show.out().contains("Enter: Konohamaru"), show.out());
+        assertEquals(0, status.exitCode(), status.err());
+        assertTrue(status.out().contains("\"status\":\"mylist_present\""), status.out());
+        assertTrue(status.out().contains("\"status\":\"not_cached\""), status.out());
+        assertEquals(version, schemaVersion());
+        assertEquals(directories, count("select count(*) from dtb"), "a reading command stored a directory");
+    }
+
+    @Test
+    void forgetUpgradesAnOlderSchemaAsTheOtherCommandsThatWriteDo() throws Exception {
+        downgradeTo(8);
+
+        Invocation forget = jobs("forget", NARUTO_ED2K);
+
+        assertEquals(0, forget.exitCode(), forget.err());
+        assertEquals(9, schemaVersion());
+    }
+
     @Test
     void anIdentifyThatStopsBeforeAForgottenJobLeavesItForgotten() throws Exception {
         assertEquals(0, jobs("forget", NARUTO_ED2K).exitCode());
@@ -306,6 +350,40 @@ class CliJobsTest {
                 insert.setInt(8, mylistId);
                 insert.executeUpdate();
             }
+        }
+    }
+
+    /** Takes the database back to {@code version} by dropping what the later migrations added. */
+    private void downgradeTo(int version) throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                Statement statement = connection.createStatement()) {
+            if (version < 9) {
+                statement.executeUpdate("ALTER TABLE jtb DROP COLUMN mtime");
+            }
+            if (version < 8) {
+                statement.executeUpdate("ALTER TABLE jtb DROP COLUMN remote_uri");
+            }
+            if (version < 7) {
+                statement.executeUpdate("ALTER TABLE jtb DROP COLUMN jobs_visible");
+                statement.executeUpdate("ALTER TABLE jtb DROP COLUMN alt_visible");
+            }
+            if (version < 5) {
+                statement.executeUpdate("ALTER TABLE ftb DROP COLUMN ext");
+            }
+            statement.executeUpdate("UPDATE vtb SET ver=" + version);
+        }
+    }
+
+    private int schemaVersion() throws Exception {
+        return count("select ver from vtb");
+    }
+
+    private int count(String sql) throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                Statement statement = connection.createStatement();
+                ResultSet row = statement.executeQuery(sql)) {
+            assertTrue(row.next());
+            return row.getInt(1);
         }
     }
 

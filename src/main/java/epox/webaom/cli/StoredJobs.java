@@ -61,7 +61,8 @@ final class StoredJobs {
     /** Reads the stored jobs, with the anime, episode and group each identified one belongs to. */
     static StoredJobs read() throws CliException {
         if (!AppContext.databaseManager.isConnected()) {
-            // No database exists yet (see CliApplication.openDatabaseForReading), so nothing is stored.
+            // No database, or none holding a WebAOM schema, exists yet (see CliApplication.openDatabaseForReading), so
+            // nothing is stored.
             return new StoredJobs(List.of());
         }
         List<Job> jobs = AppContext.databaseManager.readListedJobs();

@@ -650,6 +650,60 @@ class CliTest {
     }
 
     @Test
+    void readingCommandsStopOnAPreV4DatabaseWithoutUpgradingIt() throws Exception {
+        Path config = temporaryDirectory.resolve("legacy-reading-config");
+        Path dbPath = temporaryDirectory.resolve("legacy-reading.sqlite");
+        createPreV4Database(dbPath);
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + dbPath);
+        assertTrue(options.saveToFileUnchecked());
+
+        for (String[] command :
+                new String[][] {{"jobs", "list"}, {"jobs", "show", "legacy.mkv"}, {"mylist", "status"}}) {
+            List<String> arguments = new java.util.ArrayList<>(List.of(command));
+            arguments.addAll(List.of("--config", config.toString()));
+            if (command[0].equals("mylist")) {
+                arguments.add(temporaryDirectory.toString());
+            }
+            Invocation invocation = invoke(arguments.toArray(String[]::new));
+
+            assertEquals(4, invocation.exitCode(), String.join(" ", command) + ": " + invocation.err());
+            assertTrue(invocation.err().contains("must be upgraded"), invocation.err());
+            assertTrue(invocation.err().contains("webaom db upgrade"), invocation.err());
+        }
+        assertEquals(3, schemaVersion(dbPath));
+    }
+
+    @Test
+    void doctorReportsAnOlderSchemaWithoutUpgradingIt() throws Exception {
+        Path config = temporaryDirectory.resolve("doctor-older-schema-config");
+        Path dbPath = temporaryDirectory.resolve("doctor-older-schema.sqlite");
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + dbPath);
+        assertTrue(options.saveToFileUnchecked());
+        assertEquals(0, invoke("db", "upgrade", "--config", config.toString()).exitCode());
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("ALTER TABLE jtb DROP COLUMN mtime");
+            statement.executeUpdate("UPDATE vtb SET ver=8");
+        }
+
+        Invocation invocation = invoke("doctor", "--config", config.toString(), "--format", "jsonl");
+
+        String databaseCheck = invocation
+                .out()
+                .lines()
+                .filter(line -> line.startsWith("{\"check\":\"database\""))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(databaseCheck.startsWith("{\"check\":\"database\",\"ok\":true,"), databaseCheck);
+        assertTrue(databaseCheck.contains("schema version 8"), databaseCheck);
+        assertTrue(databaseCheck.contains("version 9"), databaseCheck);
+        assertTrue(databaseCheck.contains("will upgrade it"), databaseCheck);
+        assertEquals(8, schemaVersion(dbPath));
+    }
+
+    @Test
     void futureSchemaDatabaseDoesNotLeakTheDesktopWarningDialog() throws Exception {
         Path config = temporaryDirectory.resolve("future-leak-config");
         Path dbPath = temporaryDirectory.resolve("future-leak.sqlite");

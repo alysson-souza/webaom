@@ -157,14 +157,22 @@ public final class CliApplication implements AutoCloseable {
     }
 
     private static void initializeDatabase(Options options) throws CliException {
-        String failure = openDatabase(options);
+        initializeDatabase(options, true);
+    }
+
+    private static void initializeDatabase(Options options, boolean migrate) throws CliException {
+        String failure = openDatabase(options, migrate);
         if (failure != null) {
             throw new CliException(failure, CliExitCode.NEEDS_USER);
         }
     }
 
-    /** Opens the database, returning null on success or a user-facing reason on failure. */
-    static String openDatabase(Options options) {
+    /**
+     * Opens the database, returning null on success or a user-facing reason on failure. Without {@code migrate} the
+     * database is left exactly as it is: an older schema is read as it is, and one that holds no WebAOM schema is
+     * left unopened, so the command finds nothing stored.
+     */
+    private static String openDatabase(Options options, boolean migrate) {
         String connectionString = resolveConnectionString(options);
         if (!isSupportedDatabaseUrl(connectionString)) {
             return "Unsupported database type in WebAOM configuration.";
@@ -172,7 +180,10 @@ public final class CliApplication implements AutoCloseable {
         AppContext.databaseManager = DatabaseManagerFactory.create(connectionString);
         AppContext.databaseManager.setLoadAllJobs(false);
         AppContext.databaseManager.setUiPromptsAvailable(false);
-        if (!AppContext.databaseManager.initialize(connectionString)) {
+        boolean opened = migrate
+                ? AppContext.databaseManager.initialize(connectionString)
+                : AppContext.databaseManager.initializeWithoutMigrating(connectionString);
+        if (!opened) {
             String detail = databaseFailureDetail(AppContext.databaseManager);
             AppContext.databaseManager.shutdown();
             AppContext.databaseManager = null;
@@ -183,10 +194,22 @@ public final class CliApplication implements AutoCloseable {
     }
 
     /**
-     * Opens the database for a command that only reads it. An SQLite database that doesn't exist yet stores
-     * nothing, so it is left unopened instead of created, and the command finds nothing stored.
+     * Opens the database for a command that only reads it, leaving it exactly as it is. An SQLite database that
+     * doesn't exist yet stores nothing, so it is left unopened instead of created, and the command finds nothing
+     * stored. An older schema is read as it is rather than upgraded, which would lock out older WebAOM versions.
      */
     public void openDatabaseForReading() throws CliException {
+        if (!SQLiteDatabaseManager.isMissingDatabaseFile(resolveConnectionString(options))) {
+            initializeDatabase(options, false);
+        }
+    }
+
+    /**
+     * Opens the database for a command that changes only what is already stored. An SQLite database that doesn't
+     * exist yet is left unopened instead of created, as for {@link #openDatabaseForReading()}; an existing one is
+     * upgraded as for any command that writes.
+     */
+    public void openExistingDatabase() throws CliException {
         if (!SQLiteDatabaseManager.isMissingDatabaseFile(resolveConnectionString(options))) {
             initializeDatabase(options);
         }
@@ -2090,12 +2113,26 @@ public final class CliApplication implements AutoCloseable {
                             + " when first needed",
                     true);
         } else {
-            String failure = openDatabase(options);
-            if (failure == null) {
-                output.printCheck("database", "Database", "ok", true);
-            } else {
+            // A diagnosis must not upgrade the schema either: that would lock out older WebAOM versions.
+            String failure = openDatabase(options, false);
+            DatabaseManager manager = AppContext.databaseManager;
+            if (failure != null) {
                 output.printCheck("database", "Database", failure, false);
                 healthy = false;
+            } else if (!manager.isConnected()) {
+                output.printCheck(
+                        "database", "Database", "no WebAOM data yet; it will be set up when first needed", true);
+            } else if (manager.getStoredSchemaVersion() < manager.getSupportedSchemaVersion()) {
+                output.printCheck(
+                        "database",
+                        "Database",
+                        "ok, schema version " + manager.getStoredSchemaVersion() + "; this WebAOM uses version "
+                                + manager.getSupportedSchemaVersion() + ". The next command that writes to the "
+                                + "database, or the desktop app, will upgrade it, after which older WebAOM versions "
+                                + "can't open it.",
+                        true);
+            } else {
+                output.printCheck("database", "Database", "ok", true);
             }
         }
         String username = resolvedUsername();
