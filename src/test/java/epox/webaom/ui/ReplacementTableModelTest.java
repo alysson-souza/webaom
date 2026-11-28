@@ -26,6 +26,9 @@ import epox.swing.layout.TableColumnSizing;
 import epox.util.ReplacementRule;
 import java.awt.Component;
 import java.awt.Font;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import javax.swing.JTable;
@@ -169,15 +172,22 @@ class ReplacementTableModelTest {
     }
 
     @Test
-    void destinationMatchingAnySourceIsSilentlyCleared() {
+    void destinationMatchingAnySourceIsRejectedWithAnExplanationAndKeepsThePreviousOne() {
         ReplacementRule first = new ReplacementRule("alpha", "one", true);
         ReplacementRule second = new ReplacementRule("beta", "two", true);
         ReplacementTableModel model = new ReplacementTableModel(new ArrayList<>(List.of(first, second)), "From", "To");
 
-        model.setValueAt("beta", 0, ReplacementTableModel.COLUMN_DESTINATION);
+        ByteArrayOutputStream errors = new ByteArrayOutputStream();
+        PrintStream previousErr = System.err;
+        try {
+            System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+            model.setValueAt("beta", 0, ReplacementTableModel.COLUMN_DESTINATION);
+        } finally {
+            System.setErr(previousErr);
+        }
 
-        // TODO: Review whether silently clearing a destination is clear enough feedback for users.
-        assertEquals("", first.getDestination());
+        assertEquals("one", first.getDestination());
+        assertTrue(errors.toString(StandardCharsets.UTF_8).contains("\"beta\""));
 
         model.setValueAt("gamma", 0, ReplacementTableModel.COLUMN_DESTINATION);
         assertEquals("gamma", first.getDestination());

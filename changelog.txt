@@ -50,6 +50,7 @@ Unreleased:
 *Rename and move rules: text inside TRUNCATE<...> keeps its upper and lower case instead of being turned into capitals, and old tags such as %year and %type work as soon as you apply or pass the rules, not only after a restart.
 *Rename and move rules: a colon you type in a rule is now removed like the other characters that aren't allowed in filenames, except for a drive letter such as D: at the start of a move path. On Windows, / in a move rule now creates folders, as it already did elsewhere.
 *Desktop app: when a file is renamed to a name without an extension, its subtitles and other companion files are renamed with it instead of the rename stopping partway.
+*Desktop app: in the character replacement table, a replacement that another row would replace again is refused with a message and the old one is kept, instead of being silently emptied, which removed the character.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
