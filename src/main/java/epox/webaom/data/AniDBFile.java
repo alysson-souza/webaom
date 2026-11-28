@@ -390,9 +390,9 @@ public class AniDBFile extends AniDBEntity {
         if (spaceIndex > 0) {
             audioCodec = audioCodec.substring(0, spaceIndex);
         }
-        if (dubLanguage.startsWith("dual (")) // remove dual()
-        {
-            dubLanguage = dubLanguage.substring(6, dubLanguage.lastIndexOf(')'));
+        if (dubLanguage.startsWith("dual (")) { // remove dual()
+            int closeIndex = dubLanguage.lastIndexOf(')');
+            dubLanguage = dubLanguage.substring(6, closeIndex < 0 ? dubLanguage.length() : closeIndex);
         }
 
         videoCodec = videoCodec.intern();
