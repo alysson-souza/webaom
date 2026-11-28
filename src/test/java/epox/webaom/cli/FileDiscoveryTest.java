@@ -17,7 +17,9 @@
 package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -42,6 +44,13 @@ class FileDiscoveryTest {
         List<Path> files = new FileDiscovery().discover(List.of(temporaryDirectory, first), Set.of("mkv"));
 
         assertEquals(List.of(first.toAbsolutePath(), second.toAbsolutePath()), files);
+    }
+
+    @Test
+    void scanningTreatsALeadingDotAsAHiddenFileNotAnExtension() {
+        // Only the name matters, so the hidden file need not exist.
+        assertFalse(FileDiscovery.accepts(temporaryDirectory.resolve(".mkv"), Set.of("mkv")));
+        assertTrue(FileDiscovery.accepts(temporaryDirectory.resolve("episode.mkv"), Set.of("mkv")));
     }
 
     @Test

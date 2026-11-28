@@ -137,7 +137,8 @@ public final class FileDiscovery {
         }
         String name = path.getFileName().toString();
         int dot = name.lastIndexOf('.');
-        return dot >= 0 && extensions.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        // A leading dot marks a hidden file such as ".profile", not an extension.
+        return dot > 0 && extensions.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
 
     public static Set<String> normalizeExtensions(Object[] values) {

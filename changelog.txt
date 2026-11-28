@@ -81,6 +81,7 @@ Unreleased:
 *Desktop app: the Keep-Alive setting is now locked with the other connection settings while connected, since changing it only takes effect on the next connection.
 *Desktop app: if the desktop app fails to start, the reason is shown in a window, so you can see it when you open the app by double-clicking it.
 *With Keep-Alive on, the keep-alive ping now waits for the request being answered and keeps to the delay between requests. Before, it could go out in the middle of another request and mix up their replies.
+*A hidden file whose whole name looks like an extension, such as ".mkv", is no longer picked up as a video when adding files or scanning a folder.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
