@@ -259,6 +259,35 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void detectedNatPingsAfterThreeIdleMinutesAndWaitsThatLongAfterEachRequest() throws Exception {
+        TestConnection connection = connection(settings(true));
+        connection.setKeepAliveExecutor(Runnable::run);
+        connection.setClock(() -> Duration.ofMinutes(4).toMillis());
+        connection.set("user", "password", null);
+        connection.respond(response("200 abcde 192.0.2.1:4567 LOGIN ACCEPTED"));
+        assertTrue(connection.login());
+        connection.respond(response("300 PONG"));
+
+        connection.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "timer"));
+
+        assertEquals(Duration.ofMinutes(3).toMillis(), connection.keepAliveDelayMillis());
+        assertTrue(connection.commands.getLast().startsWith("PING"), connection.commands.toString());
+        connection.disconnect();
+    }
+
+    @Test
+    void withoutDetectedNatTheKeepAliveWaitsThirtyIdleMinutes() throws Exception {
+        TestConnection connection = connection(settings(true));
+        connection.setKeepAliveExecutor(Runnable::run);
+        connection.setClock(() -> Duration.ofMinutes(4).toMillis());
+
+        connection.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "timer"));
+
+        assertEquals(Duration.ofMinutes(30).toMillis(), connection.keepAliveDelayMillis());
+        assertTrue(connection.commands.isEmpty());
+    }
+
+    @Test
     void keepAlivePingWaitsForTheRequestInFlightInsteadOfInterleavingWithIt() throws Exception {
         TestConnection connection = connection(settings(true));
         CountDownLatch requestSent = new CountDownLatch(1);

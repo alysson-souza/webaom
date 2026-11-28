@@ -32,6 +32,7 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.security.MessageDigest;
 import java.util.concurrent.Executor;
+import java.util.function.LongSupplier;
 import java.util.logging.Logger;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -46,6 +47,8 @@ public class AniDBConnection implements ActionListener {
     public static final int DEFAULT_LOCAL_PORT = 45678;
     private static final int TAG_LENGTH = 5;
     private static final int KEEP_ALIVE_INTERVAL = 3 * 1000 * 60 * 10; // 30 min
+    /** Behind NAT the router forgets the port mapping after a few idle minutes, so pings go out more often. */
+    private static final int NAT_KEEP_ALIVE_INTERVAL = 3 * 1000 * 60; // 3 min
     /** How long one blocking receive lasts before checking for an interrupt again. */
     private static final int RECEIVE_SLICE_MILLIS = 200;
 
@@ -72,6 +75,8 @@ public class AniDBConnection implements ActionListener {
     private String encoding = "ascii";
     private AniDBRequestPacing requestPacing;
     private Executor keepAliveExecutor = AniDBConnection::startKeepAliveThread;
+    private LongSupplier clock = System::currentTimeMillis;
+    private int keepAliveInterval = KEEP_ALIVE_INTERVAL;
 
     public AniDBConnection(Log log, AniDBConnectionSettings settings) {
         this.log = log;
@@ -113,10 +118,30 @@ public class AniDBConnection implements ActionListener {
         keepAliveExecutor = executor;
     }
 
+    /** Replaces the clock the keep-alive measures idle time with, for tests. */
+    void setClock(LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    /** Returns how long the keep-alive waits after a request before it checks whether to ping. */
+    int keepAliveDelayMillis() {
+        return keepAliveTimer.getInitialDelay();
+    }
+
+    /**
+     * Sets the idle time after which a keep-alive ping goes out. Both timer delays are set, because each request
+     * restarts the timer, which then waits its initial delay.
+     */
+    private void setKeepAliveInterval(int intervalMillis) {
+        keepAliveInterval = intervalMillis;
+        keepAliveTimer.setInitialDelay(intervalMillis);
+        keepAliveTimer.setDelay(intervalMillis);
+    }
+
     private synchronized void keepAlive() {
         try {
-            long now = System.currentTimeMillis();
-            if ((now - timestamp) > KEEP_ALIVE_INTERVAL) {
+            long now = clock.getAsLong();
+            if ((now - timestamp) >= keepAliveInterval) {
                 ping();
             }
         } catch (SocketTimeoutException ex) {
@@ -282,9 +307,10 @@ public class AniDBConnection implements ActionListener {
         try {
             int port = Integer.parseInt(response.data.substring(1 + response.data.lastIndexOf(':')));
             if (port != settings.localPort) {
-                int natKeepAliveInterval = 3 * 1000 * 60; // 3 min
-                keepAliveTimer.setDelay(natKeepAliveInterval);
+                setKeepAliveInterval(NAT_KEEP_ALIVE_INTERVAL);
                 debug("! Nat detected.");
+            } else {
+                setKeepAliveInterval(KEEP_ALIVE_INTERVAL);
             }
         } catch (NumberFormatException ex) {
             LOGGER.warning("NAT detection failed: " + ex.getMessage());

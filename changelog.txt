@@ -88,6 +88,7 @@ Unreleased:
 *Desktop app: when a series still airing gets a new episode, that episode now counts towards its completion right away. Before, it was left out with an "Episode beyond the episode count" warning until the app was restarted.
 *Desktop app: renaming or moving a file now takes along only the files named after it, such as "Show - 1.srt" and "Show - 1.en.srt" for "Show - 1.mkv", as the command line does. Before, files of other episodes such as "Show - 10.srt" could be renamed with it, and a subtitle's language tag such as ".en" was dropped.
 *Text from AniDB or an imported database with something like `&#12` directly followed by another such code, as in `&#12&#65;`, no longer loses the `&#12`.
+*Desktop app: with Keep-Alive on behind a router that changes your port, the keep-alive ping now goes out after 3 idle minutes as intended. Before, it went out only about every 30 minutes, so the router could forget the connection and AniDB would ask you to log in again.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
