@@ -647,9 +647,10 @@ public class DiskIOManager implements Runnable {
             }
             try {
                 Files.copy(sibling.toPath(), destSibling.toPath());
-                AppContext.gui.println("Renamed sibling: " + sibling.getName());
+                AppContext.gui.println("Renamed sibling: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             } catch (IOException e) {
-                AppContext.gui.println("Failed to rename sibling file: " + sibling.getName());
+                AppContext.gui.println(
+                        "Failed to rename sibling file: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             }
         }
     }

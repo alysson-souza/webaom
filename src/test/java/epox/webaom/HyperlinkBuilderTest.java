@@ -28,18 +28,22 @@ import org.junit.jupiter.api.Test;
 
 class HyperlinkBuilderTest {
     @Test
-    void buildsTheLegacyHtmlFragmentsWithoutEscapingInput() {
+    void buildsHtmlFragmentsThatShowTheirTextLiterally() {
         assertEquals(
-                "<a href=\"https://example.test/a?x=1&y=2\">A&B</a>",
+                "<a href=\"https://example.test/a?x=1&amp;y=2\">A&amp;B</a>",
                 HyperlinkBuilder.createHyperlink("https://example.test/a?x=1&y=2", "A&B"));
-        assertEquals("<span class=\"custom\"><name></span>", HyperlinkBuilder.wrapInCssClass("custom", "<name>"));
-        assertEquals("<span class=\"log-warning\">failure</span>", HyperlinkBuilder.formatAsError("failure"));
-        assertEquals("<span class=\"log-name\">episode.mkv</span>", HyperlinkBuilder.formatAsName("episode.mkv"));
+        assertEquals("<span class=\"custom\">&lt;name&gt;</span>", HyperlinkBuilder.wrapInCssClass("custom", "<name>"));
+        assertEquals(
+                "<span class=\"log-warning\">&lt;b&gt;failure&lt;/b&gt;</span>",
+                HyperlinkBuilder.formatAsError("<b>failure</b>"));
+        assertEquals(
+                "<span class=\"log-name\">Tom &amp; &quot;Jerry&quot; &lt;1&gt;.mkv</span>",
+                HyperlinkBuilder.formatAsName("Tom & \"Jerry\" <1>.mkv"));
         assertEquals("<span class=\"log-name\">42</span>", HyperlinkBuilder.formatAsName((Object) 42));
         assertEquals("null", HyperlinkBuilder.formatAsName((Object) null));
         assertEquals("<span class=\"log-number\">7</span>", HyperlinkBuilder.formatAsNumber(7));
         assertEquals("<span class=\"log-number\">7.5</span>", HyperlinkBuilder.formatAsNumber("7.5"));
-        // TODO: Review whether user and server supplied hyperlink text should be HTML escaped.
+        assertEquals("a &lt;i&gt; &amp;amp;", HyperlinkBuilder.escapeHtml("a <i> &amp;"));
     }
 
     @Test

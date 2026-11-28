@@ -61,6 +61,7 @@ Unreleased:
 *Desktop app: when the audio and video details read from a file can't be understood, parsing that file is marked as failed with the reason, instead of finishing without any details.
 *Titles and other text from AniDB or an imported database that end in something like `&#12` are no longer cut short there.
 *Desktop app: an empty `template.htm` in the settings folder no longer stops the app from starting.
+*Desktop app: file names, titles and messages containing characters such as `<` or `&` now appear in the log exactly as written. Before, they could be read as formatting, which hid or changed parts of the line.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

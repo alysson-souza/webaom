@@ -39,12 +39,38 @@ public final class HyperlinkBuilder {
         // static only
     }
 
+    /**
+     * Escapes text for the HTML log, so names and messages from files, rules or AniDB show as written instead of being
+     * read as markup.
+     *
+     * @param text
+     *            plain text, may be null
+     * @return the escaped text, or "null" for null as string concatenation would give
+     */
+    public static String escapeHtml(String text) {
+        if (text == null) {
+            return "null";
+        }
+        StringBuilder escaped = new StringBuilder(text.length());
+        for (int index = 0; index < text.length(); index++) {
+            char current = text.charAt(index);
+            switch (current) {
+                case '&' -> escaped.append("&amp;");
+                case '<' -> escaped.append("&lt;");
+                case '>' -> escaped.append("&gt;");
+                case '"' -> escaped.append("&quot;");
+                default -> escaped.append(current);
+            }
+        }
+        return escaped.toString();
+    }
+
     public static String createHyperlink(String url, String linkText) {
-        return "<a href=\"" + url + "\">" + linkText + "</a>";
+        return "<a href=\"" + escapeHtml(url) + "\">" + escapeHtml(linkText) + "</a>";
     }
 
     public static String wrapInCssClass(String cssClass, String text) {
-        return "<span class=\"" + cssClass + "\">" + text + "</span>";
+        return "<span class=\"" + cssClass + "\">" + escapeHtml(text) + "</span>";
     }
 
     public static String formatAsError(String text) {

@@ -428,7 +428,7 @@ public class Rules {
         File f = new File(abs);
 
         if (AppContext.gui != null) {
-            AppContext.gui.println("% New file: " + f);
+            AppContext.gui.println("% New file: " + HyperlinkBuilder.formatAsName(f));
         }
         return f;
     }

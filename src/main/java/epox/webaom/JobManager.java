@@ -357,7 +357,8 @@ public final class JobManager {
         }
         if (job.incompl()) {
             job.setError("Extensive fileinfo not available.");
-            AppContext.gui.println(job.currentFile + " cannot be renamed: Extensive fileinfo not available.");
+            AppContext.gui.println(HyperlinkBuilder.formatAsName(job.currentFile)
+                    + " cannot be renamed: Extensive fileinfo not available.");
             return false;
         }
         return updatePath(job, AppContext.rules.apply(job));
@@ -366,7 +367,8 @@ public final class JobManager {
     public static boolean applyRulesForced(Job job) {
         if (job.incompl()) {
             job.setError("Extensive fileinfo not available.");
-            AppContext.gui.println(job.currentFile + " cannot be renamed: Extensive fileinfo not available.");
+            AppContext.gui.println(HyperlinkBuilder.formatAsName(job.currentFile)
+                    + " cannot be renamed: Extensive fileinfo not available.");
             return false;
         }
         File dest = AppContext.rules.apply(job);
@@ -400,8 +402,8 @@ public final class JobManager {
                 AppContext.gui.println("Truncated filename to: " + HyperlinkBuilder.formatAsName(destinationFile));
             } else {
                 String displayName = destFilename.length() > 50 ? destFilename.substring(0, 50) + "..." : destFilename;
-                AppContext.gui.println(
-                        "Skipped rename due to long filename: " + displayName + " (" + currentBytes + " bytes)");
+                AppContext.gui.println("Skipped rename due to long filename: "
+                        + HyperlinkBuilder.formatAsName(displayName) + " (" + currentBytes + " bytes)");
                 return true;
             }
         }
@@ -439,7 +441,7 @@ public final class JobManager {
         File parentFolder = destinationFile.getParentFile();
         if (!parentFolder.exists() && !parentFolder.mkdirs()) {
             job.setError("Folder " + parentFolder + " cannot be created!");
-            AppContext.gui.println("Folder " + parentFolder + " cannot be created!");
+            AppContext.gui.println("Folder " + HyperlinkBuilder.formatAsName(parentFolder) + " cannot be created!");
             return false;
         }
         AppContext.jobs.addPath(destinationFile);
@@ -515,9 +517,10 @@ public final class JobManager {
                 continue;
             }
             if (!sibling.renameTo(destSibling)) {
-                AppContext.gui.println("Failed to rename sibling file: " + sibling.getName());
+                AppContext.gui.println(
+                        "Failed to rename sibling file: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             } else {
-                AppContext.gui.println("Renamed sibling: " + sibling.getName());
+                AppContext.gui.println("Renamed sibling: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             }
         }
     }

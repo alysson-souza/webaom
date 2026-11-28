@@ -134,7 +134,7 @@ public class Anime extends AniDBEntity {
 
     private static void warn(String message) {
         if (epox.webaom.AppContext.gui != null) {
-            epox.webaom.AppContext.gui.println(message);
+            epox.webaom.AppContext.gui.println(epox.webaom.HyperlinkBuilder.escapeHtml(message));
         } else {
             System.err.println(message);
         }
