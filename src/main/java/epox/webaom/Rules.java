@@ -355,7 +355,7 @@ public class Rules {
     }
 
     public void setMoveRules(String rules) {
-        moveRulesScript = rules;
+        moveRulesScript = replaceOldTags(rules);
     }
 
     public String getRenameRules() {
@@ -363,10 +363,13 @@ public class Rules {
     }
 
     public void setRenameRules(String rules) {
-        renameRulesScript = rules;
+        renameRulesScript = replaceOldTags(rules);
     }
 
-    private String replaceOldTags(String script) {
+    private static String replaceOldTags(String script) {
+        if (script == null) {
+            return null;
+        }
         script = script.replace("%year", "%yea");
         script = script.replace("%type", "%typ");
         script = script.replace("%qual", "%qua");
@@ -375,8 +378,8 @@ public class Rules {
     }
 
     public void loadFromOptions(Options options) {
-        renameRulesScript = replaceOldTags(options.getString(Options.STR_RENAME_RULES));
-        moveRulesScript = replaceOldTags(options.getString(Options.STR_MOVE_RULES));
+        setRenameRules(options.getString(Options.STR_RENAME_RULES));
+        setMoveRules(options.getString(Options.STR_MOVE_RULES));
         ReplacementRule.decode(illegalCharReplacements, options.getString(Options.STR_REPLACE_RULES));
     }
 
@@ -528,7 +531,8 @@ public class Rules {
             int closeIndex = upperOp.indexOf('>');
             int commaIndex = upperOp.indexOf(',');
             if (closeIndex > 0 && commaIndex > 0 && commaIndex < closeIndex) {
-                sections.add(new Section(upperOp.substring(0, closeIndex + 1)));
+                // Only the keyword is case-insensitive; the text being truncated keeps its case.
+                sections.add(new Section(TRUNC + operation.substring(TRUNC.length(), closeIndex + 1)));
             } else {
                 printError("Invalid rule element: " + operation);
             }

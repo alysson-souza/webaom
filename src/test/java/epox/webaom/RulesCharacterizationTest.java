@@ -156,7 +156,7 @@ class RulesCharacterizationTest {
     }
 
     @Test
-    void apply_characterizesAssumeTruncationCommentsAndLegacyTags() {
+    void apply_translatesLegacyTagsAndKeepsTruncatedTextCase() {
         rules.setRenameRules("""
             ignored legacy line
             DO ASSUME 26
@@ -167,8 +167,7 @@ class RulesCharacterizationTest {
 
         File result = rules.apply(job);
 
-        // TODO: Review whether direct rule setters should translate legacy tags and preserve truncation case.
-        assertEquals("ABCDEFGH-2001r-TVe.mkv", result.getName());
+        assertEquals("abcdefgh-2001-TV.mkv", result.getName());
         assertEquals(26, AppContext.assumedEpisodeCount);
         assertEquals(4, AppContext.assumedSpecialCount);
     }
