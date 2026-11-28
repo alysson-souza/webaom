@@ -626,7 +626,7 @@ public class AniDBConnection implements ActionListener {
                 responseString = responseString.substring(0, responseString.length() - 1);
             }
             debug("< " + responseString);
-            return new AniDBConnectionResponse(currentTag, TAG_LENGTH, responseString);
+            return new AniDBConnectionResponse(currentTag, responseString);
         } catch (TagMismatchException ex) {
             debug("! Wrong tag! Should be: " + currentTag);
             return receive(activeSocket);

@@ -32,7 +32,7 @@ class AniDBFileClientLookupTest {
     private static AniDBFileClient clientReplying(String raw) throws Exception {
         AniDBFileClient client =
                 spy(new AniDBFileClient(null, new AniDBConnectionSettings("localhost", 9000, 0, 20, 4000, 3, false)));
-        doReturn(raw == null ? null : new AniDBConnectionResponse(null, 0, raw))
+        doReturn(raw == null ? null : new AniDBConnectionResponse(null, raw))
                 .when(client)
                 .send(eq("FILE"), anyString(), eq(true));
         return client;

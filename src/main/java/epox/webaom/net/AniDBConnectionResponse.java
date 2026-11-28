@@ -131,12 +131,12 @@ public class AniDBConnectionResponse {
      * SERVER SIDE FAILURE 6XX
      */
 
-    public AniDBConnectionResponse(String expectedTag, int tagLength, String rawResponse)
+    public AniDBConnectionResponse(String expectedTag, String rawResponse)
             throws AniDBException, TagMismatchException, SocketTimeoutException {
         if (expectedTag != null) {
             if (rawResponse.startsWith(expectedTag + " ")) {
                 tag = expectedTag;
-                rawResponse = rawResponse.substring(tagLength + 2);
+                rawResponse = rawResponse.substring(expectedTag.length() + 1);
             } else if (!canAnswerAnyCommandUntagged(rawResponse)) {
                 // Not the answer to this request: a late reply to an earlier one, or to an untagged command.
                 throw new TagMismatchException();

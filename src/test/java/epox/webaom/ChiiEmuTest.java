@@ -257,7 +257,7 @@ class ChiiEmuTest {
     }
 
     private static AniDBConnectionResponse response(String raw) throws Exception {
-        return new AniDBConnectionResponse(null, 0, raw);
+        return new AniDBConnectionResponse(null, raw);
     }
 
     private static final class QueueLog implements Log {
