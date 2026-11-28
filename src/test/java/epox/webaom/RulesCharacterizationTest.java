@@ -252,10 +252,10 @@ class RulesCharacterizationTest {
     }
 
     @Test
-    void conditionSeparator_usesLegacyFallbackForUnbalancedParenthesis() {
+    void conditionSeparator_splitsAnUnbalancedConditionAtTheFirstDo() {
         String condition = "IF A((Cowboy DO SET 'matched'".toUpperCase();
 
-        // TODO: Review whether malformed nested conditions should keep splitting at the first DO.
+        // Only this rule fails and `rules check` names the missing ')'; -1 would disable the whole script.
         assertEquals(12, Rules.indexOfConditionSeparator(condition, 3));
     }
 
