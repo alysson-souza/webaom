@@ -182,7 +182,7 @@ class AniDBConnectionTest {
     }
 
     @Test
-    void encryptionSetupHandlesMissingKeysSaltAndAniDbRejections() throws Exception {
+    void encryptionSetupHandlesMissingKeysSaltAniDbRejectionsAndAMissingLogin() throws Exception {
         TestConnection noKey = connection(settings(false));
         noKey.set("user", "password", null);
         noKey.respond(response("300 PONG"));
@@ -209,8 +209,10 @@ class AniDBConnectionTest {
                 assertThrows(AniDBException.class, unknownUser::encrypt).getMessage());
 
         TestConnection unset = connection(settings(false));
-        // TODO: Review whether encrypt() should report a checked authentication error before credentials are set.
-        assertThrows(NullPointerException.class, unset::encrypt);
+        AniDBException unsetError = assertThrows(AniDBException.class, unset::encrypt);
+        assertTrue(unsetError.is(AniDBException.CLIENT_USER));
+        assertEquals("No AniDB login is set.", unsetError.getMessage());
+        assertTrue(unset.commands.isEmpty());
     }
 
     @Test

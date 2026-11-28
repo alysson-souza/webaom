@@ -165,6 +165,9 @@ public class AniDBConnection implements ActionListener {
 
     @SuppressWarnings("java:S5542") // ECB mode required by AniDB protocol
     public int encrypt() throws IOException, AniDBException {
+        if (userPass == null) {
+            throw new AniDBException(AniDBException.CLIENT_USER, "No AniDB login is set.");
+        }
         if (userPass.apiKey == null || userPass.apiKey.isEmpty()) {
             return ping();
         }
