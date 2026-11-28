@@ -220,9 +220,9 @@ public final class Parser {
                         new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
             String formatVersion = reader.readLine();
             boolean isLegacyFormat = false;
-            if (formatVersion.equals("s0")) {
+            if ("s0".equals(formatVersion)) {
                 isLegacyFormat = true;
-            } else if (!formatVersion.equals("a0")) {
+            } else if (!"a0".equals(formatVersion)) { // also an empty file, which has no format line
                 throw new Exception("format not supported");
             }
             String line;
