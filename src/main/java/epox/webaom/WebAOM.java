@@ -26,6 +26,7 @@ import epox.swing.layout.WindowLayoutPolicy;
 import epox.swing.layout.WindowLayoutSupport;
 import epox.swing.layout.WindowPlacement;
 import epox.webaom.cli.Cli;
+import epox.webaom.ui.DialogHelper;
 import java.awt.AWTError;
 import java.awt.Dimension;
 import java.awt.Font;
@@ -37,10 +38,12 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.util.OptionalInt;
+import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
+import javax.swing.JOptionPane;
 import javax.swing.UIManager;
 import javax.swing.WindowConstants;
 import javax.swing.plaf.FontUIResource;
@@ -62,7 +65,8 @@ public class WebAOM {
                             configureRendering();
                             launch();
                         },
-                        System.err)
+                        System.err,
+                        WebAOM::showStartFailureDialog)
                 .ifPresent(System::exit);
     }
 
@@ -70,15 +74,18 @@ public class WebAOM {
      * Starts WebAOM when it was launched without arguments.
      *
      * <p>Without a display, for example over SSH on a NAS, there is no desktop app to start, so the CLI help is
-     * printed instead. With a display the desktop app starts; if that fails, one line goes to {@code err}.
+     * printed instead. With a display the desktop app starts; if that fails, one line goes to {@code err} and the
+     * reason is shown in a dialog, since a user who double-clicked the app has no terminal to read.
      *
      * @param headless whether no display is available
      * @param cliHelp prints the CLI help and returns its exit code
      * @param desktop starts the desktop app
      * @param err where a start failure is reported
+     * @param failureDialog shows a start failure message to the desktop user
      * @return the exit code, or empty when the desktop app is running
      */
-    static OptionalInt startWithoutArguments(boolean headless, IntSupplier cliHelp, Runnable desktop, PrintStream err) {
+    static OptionalInt startWithoutArguments(
+            boolean headless, IntSupplier cliHelp, Runnable desktop, PrintStream err, Consumer<String> failureDialog) {
         if (headless) {
             return OptionalInt.of(cliHelp.getAsInt());
         }
@@ -91,9 +98,19 @@ public class WebAOM {
             String reason = e.getMessage() == null || e.getMessage().isBlank()
                     ? e.getClass().getSimpleName()
                     : e.getMessage();
-            err.println("Error: Could not start WebAOM: " + reason);
+            String message = "Could not start WebAOM: " + reason;
+            err.println("Error: " + message);
+            try {
+                failureDialog.accept(message);
+            } catch (RuntimeException | AWTError | LinkageError dialogFailure) {
+                // The display that failed the start can fail the dialog too; the line on err remains.
+            }
             return OptionalInt.of(DESKTOP_START_FAILED);
         }
+    }
+
+    private static void showStartFailureDialog(String message) {
+        DialogHelper.showMessageDialog(null, message, "WebAOM", JOptionPane.ERROR_MESSAGE);
     }
 
     static void configureRendering() {

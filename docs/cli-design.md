@@ -255,8 +255,9 @@ can't start Swing, prints `Exception: <message>` and a stack trace to stderr, an
 (`WebAOM.java`, the catch around `launch()`).
 
 Fix: with no arguments and no display, print the CLI help and exit 0. A real failure to start the
-desktop app on a machine with a display exits non-zero with a one-line message and no stack trace.
-Each launcher's no-argument behaviour is in [First run](#first-run).
+desktop app on a machine with a display exits non-zero with a one-line message and no stack trace,
+and shows the same reason in a dialog, since a desktop user who double-clicked the app has no
+terminal to read. Each launcher's no-argument behaviour is in [First run](#first-run).
 
 #### F22. An empty inbox is reported as a failure
 

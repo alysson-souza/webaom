@@ -25,6 +25,8 @@ import java.awt.AWTError;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 class WebAOMStartupTest {
     private final ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
     private final PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8);
+    private final List<String> dialogs = new ArrayList<>();
 
     private String errText() {
         return errBytes.toString(StandardCharsets.UTF_8);
@@ -49,12 +52,14 @@ class WebAOMStartupTest {
                     return 0;
                 },
                 () -> desktopStarted.set(true),
-                err);
+                err,
+                dialogs::add);
 
         assertEquals(OptionalInt.of(0), exitCode);
         assertTrue(helpShown.get());
         assertFalse(desktopStarted.get());
         assertEquals("", errText());
+        assertEquals(List.of(), dialogs);
     }
 
     @Test
@@ -67,25 +72,48 @@ class WebAOMStartupTest {
                     throw new AssertionError("CLI help must not be shown when a display is available");
                 },
                 () -> desktopStarted.set(true),
-                err);
+                err,
+                dialogs::add);
 
         assertEquals(OptionalInt.empty(), exitCode);
         assertTrue(desktopStarted.get());
+        assertEquals(List.of(), dialogs);
     }
 
     @Test
-    void desktopStartFailureExitsNonZeroWithOneLineAndNoStackTrace() {
+    void desktopStartFailureShowsTheReasonInADialogAndOneLineAndExitsNonZero() {
         OptionalInt exitCode = WebAOM.startWithoutArguments(
                 false,
                 () -> 0,
                 () -> {
                     throw new IllegalStateException("Theme files are missing");
                 },
-                err);
+                err,
+                dialogs::add);
 
         assertTrue(exitCode.isPresent());
         assertNotEquals(0, exitCode.getAsInt());
         assertEquals("Error: Could not start WebAOM: Theme files are missing" + System.lineSeparator(), errText());
+        assertEquals(List.of("Could not start WebAOM: Theme files are missing"), dialogs);
+    }
+
+    @Test
+    void failureToShowTheDialogStillReportsTheReasonAndExitsNonZero() {
+        OptionalInt exitCode = WebAOM.startWithoutArguments(
+                false,
+                () -> 0,
+                () -> {
+                    throw new AWTError("Can't connect to X11 window server");
+                },
+                err,
+                message -> {
+                    throw new AWTError("Can't connect to X11 window server");
+                });
+
+        assertNotEquals(0, exitCode.orElse(0));
+        assertEquals(
+                "Error: Could not start WebAOM: Can't connect to X11 window server" + System.lineSeparator(),
+                errText());
     }
 
     @Test
@@ -97,7 +125,8 @@ class WebAOMStartupTest {
                 () -> {
                     throw new AWTError("Can't connect to X11 window server using ':9' as the value of the DISPLAY");
                 },
-                err);
+                err,
+                dialogs::add);
 
         assertNotEquals(0, exitCode.orElse(0));
         assertEquals(
@@ -115,7 +144,8 @@ class WebAOMStartupTest {
                 () -> {
                     throw new NullPointerException();
                 },
-                err);
+                err,
+                dialogs::add);
 
         assertNotEquals(0, exitCode.orElse(0));
         assertEquals("Error: Could not start WebAOM: NullPointerException" + System.lineSeparator(), errText());
