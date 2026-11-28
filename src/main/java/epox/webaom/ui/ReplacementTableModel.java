@@ -119,9 +119,17 @@ public class ReplacementTableModel extends AbstractTableModel {
     public void setValueAt(Object value, int rowIndex, int columnIndex) {
         ReplacementRule rowData;
         if (rowIndex == rowDataList.size()) {
-            rowData = new ReplacementRule("", "", false);
-            rowDataList.add(rowData);
-            fireTableRowsInserted(rowIndex, rowIndex);
+            // The placeholder becomes a rule only once it has a source; until then it just holds what was typed.
+            if (columnIndex == COLUMN_SOURCE) {
+                String source = (String) value;
+                if (!source.isEmpty()) {
+                    rowDataList.add(new ReplacementRule(source, emptyRowPlaceholder.getDestination(), false));
+                    emptyRowPlaceholder.setDestination("");
+                    fireTableRowsInserted(rowIndex, rowIndex);
+                }
+                return;
+            }
+            rowData = emptyRowPlaceholder;
         } else {
             rowData = rowDataList.get(rowIndex);
         }

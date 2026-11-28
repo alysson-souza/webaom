@@ -194,17 +194,33 @@ class ReplacementTableModelTest {
     }
 
     @Test
-    void editingPlaceholderSelectionCreatesAnEmptyBackingRule() {
+    void editingPlaceholderSelectionLeavesTheModelUnchanged() {
         List<ReplacementRule> rules = new ArrayList<>();
         ReplacementTableModel model = new ReplacementTableModel(rules, "From", "To");
 
         model.setValueAt(true, 0, ReplacementTableModel.COLUMN_SELECTED);
 
-        // TODO: Review why selecting the placeholder creates a disabled empty rule that remains in the model.
+        assertTrue(rules.isEmpty());
+        assertEquals(1, model.getRowCount());
+        assertEquals(false, model.getValueAt(0, ReplacementTableModel.COLUMN_SELECTED));
+    }
+
+    @Test
+    void placeholderDestinationTypedFirstBecomesTheNewRulesDestination() {
+        List<ReplacementRule> rules = new ArrayList<>();
+        ReplacementTableModel model = new ReplacementTableModel(rules, "From", "To");
+
+        model.setValueAt("-", 0, ReplacementTableModel.COLUMN_DESTINATION);
+
+        assertTrue(rules.isEmpty());
+        assertEquals("-", model.getValueAt(0, ReplacementTableModel.COLUMN_DESTINATION));
+
+        model.setValueAt(":", 0, ReplacementTableModel.COLUMN_SOURCE);
+
         assertEquals(1, rules.size());
-        assertTrue(rules.get(0).hasEmptySource());
-        assertFalse(rules.get(0).isEnabled());
-        assertEquals(2, model.getRowCount());
+        assertEquals(":", rules.get(0).getSource());
+        assertEquals("-", rules.get(0).getDestination());
+        assertEquals("", model.getValueAt(1, ReplacementTableModel.COLUMN_DESTINATION));
     }
 
     @Test
