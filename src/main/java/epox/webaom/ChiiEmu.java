@@ -290,9 +290,6 @@ public class ChiiEmu implements CommandModel {
             }
             if (commandText.startsWith("!randomanime")) {
                 String param = commandText.substring(12).trim();
-                if (param.isEmpty()) {
-                    return "Usage: !randomanime [watched|unwatched|all]";
-                }
                 return randomAnime(param);
             }
             if (commandText.startsWith("!state2")) {
@@ -432,8 +429,11 @@ public class ChiiEmu implements CommandModel {
                         case "watched" -> 1;
                         case "unwatched" -> 2;
                         case "all" -> 3;
-                        default -> 0;
+                        default -> -1;
                     };
+            if (type < 0) {
+                return "Usage: !randomanime [watched|unwatched|all]";
+            }
             AniDBConnectionResponse response = aniDbConnection.send("RANDOMANIME", "type=" + type, true);
             return "RANDOM " + formatAnime(response.data);
         }

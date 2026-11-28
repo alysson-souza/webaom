@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -142,15 +143,13 @@ class ChiiEmuTest {
     }
 
     @Test
-    void workerMapsRandomAnimeModesAndCurrentlyFallsBackToTypeZero() throws Exception {
+    void workerMapsRandomAnimeModesAndRejectsAnUnknownModeWithoutSendingIt() throws Exception {
         String anime = "123|12|12|0|850|100|0|0|900|5|2024|TV|Romaji|Kanji|English";
         when(connection.send("RANDOMANIME", "type=1", true)).thenReturn(response("232 RANDOM ANIME\n" + anime));
-        when(connection.send("RANDOMANIME", "type=0", true)).thenReturn(response("232 RANDOM ANIME\n" + anime));
 
         assertTrue(runCommand("!randomanime watched").startsWith("RANDOM ANIME: Romaji"));
-        // TODO: Review whether an unknown random-anime mode should be rejected instead of being sent as type zero.
-        assertTrue(runCommand("!randomanime Watched").startsWith("RANDOM ANIME: Romaji"));
-        verify(connection).send("RANDOMANIME", "type=0", true);
+        assertEquals("Usage: !randomanime [watched|unwatched|all]", runCommand("!randomanime Watched"));
+        verify(connection, never()).send("RANDOMANIME", "type=0", true);
     }
 
     @Test
