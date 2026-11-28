@@ -48,14 +48,13 @@ class JobCounterCharacterizationTest {
     }
 
     @Test
-    void unknownStatusIsCurrentlyClassifiedAsFinished() {
+    void unknownStatusIsCountedAsAnError() {
         JobCounter counter = new JobCounter();
 
         counter.register(-1, -1, Job.UNKNOWN, Job.H_NORMAL);
 
-        // TODO: Review category ordering. UNKNOWN contains the FINISHED bits and reaches that branch first.
-        assertEquals("fin=1 dio=0 nio=0 err=0 hlt=0  tot=1", counter.getStatus());
-        assertEquals(1000, counter.getProgress());
+        assertEquals("fin=0 dio=0 nio=0 err=1 hlt=0  tot=1", counter.getStatus());
+        assertEquals(0, counter.getProgress());
     }
 
     @Test

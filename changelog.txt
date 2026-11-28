@@ -70,6 +70,7 @@ Unreleased:
 *Command line: the first Ctrl-C now stops at once while WebAOM is waiting for AniDB to answer. Before, it could take up to the connection timeout (20 seconds by default).
 *Command line: when AniDB refuses a request as illegal input or access denied, the run now exits with 4 and says that running it again unchanged will not help. Before, it exited with 3 and suggested trying again later.
 *Desktop app: a file that was deleted or moved away before hashing is now reported as "File does not exist" instead of "File size less than 1".
+*Desktop app: files AniDB doesn't know are now counted as errors in the job counts and progress bar, instead of as finished.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
