@@ -85,7 +85,7 @@ class StringUtilitiesTest {
     }
 
     @Test
-    void fileToStringReadsSmallFilesAndRejectsMissingOrOversizedFiles() throws Exception {
+    void fileToStringReadsSmallAndEmptyFilesAndRejectsMissingOrOversizedFiles() throws Exception {
         Path text = tempDir.resolve("text.txt");
         Files.writeString(text, "ASCII content", StandardCharsets.US_ASCII);
         assertEquals("ASCII content", StringUtilities.fileToString(text.toString()));
@@ -98,8 +98,7 @@ class StringUtilitiesTest {
 
         Path empty = tempDir.resolve("empty.txt");
         Files.createFile(empty);
-        // TODO: Review whether reading an empty file should return an empty string rather than throw.
-        assertThrows(IllegalArgumentException.class, () -> StringUtilities.fileToString(empty.toString()));
+        assertEquals("", StringUtilities.fileToString(empty.toString()));
     }
 
     @Test
