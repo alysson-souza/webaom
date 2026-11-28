@@ -31,6 +31,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.security.MessageDigest;
+import java.util.concurrent.Executor;
 import java.util.logging.Logger;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -70,12 +71,19 @@ public class AniDBConnection implements ActionListener {
     private InetAddress serverAddress;
     private String encoding = "ascii";
     private AniDBRequestPacing requestPacing;
+    private Executor keepAliveExecutor = AniDBConnection::startKeepAliveThread;
 
     public AniDBConnection(Log log, AniDBConnectionSettings settings) {
         this.log = log;
         this.settings = settings;
         generateTag();
         keepAliveTimer = new Timer(KEEP_ALIVE_INTERVAL, this);
+    }
+
+    private static void startKeepAliveThread(Runnable ping) {
+        Thread thread = new Thread(ping, "AniDB keep-alive");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private void generateTag() {
@@ -88,11 +96,24 @@ public class AniDBConnection implements ActionListener {
         currentTag = sb.toString();
     }
 
+    /**
+     * Runs on the Swing timer thread, so the ping is handed to {@link #keepAliveExecutor}: it waits there for any
+     * request in flight to finish, rather than blocking the user interface while it does.
+     */
     @Override
     public void actionPerformed(ActionEvent event) {
         if (!settings.natEnabled) {
             return;
         }
+        keepAliveExecutor.execute(this::keepAlive);
+    }
+
+    /** Replaces where keep-alive pings run, for tests that need to control it. */
+    void setKeepAliveExecutor(Executor executor) {
+        keepAliveExecutor = executor;
+    }
+
+    private synchronized void keepAlive() {
         try {
             long now = System.currentTimeMillis();
             if ((now - timestamp) > KEEP_ALIVE_INTERVAL) {
@@ -160,14 +181,14 @@ public class AniDBConnection implements ActionListener {
         return authenticated;
     }
 
-    public int ping() throws IOException, AniDBException {
+    public synchronized int ping() throws IOException, AniDBException {
         generateTag();
         sendRaw("PING tag=" + currentTag, true);
         return (int) timeUsed;
     }
 
     @SuppressWarnings("java:S5542") // ECB mode required by AniDB protocol
-    public int encrypt() throws IOException, AniDBException {
+    public synchronized int encrypt() throws IOException, AniDBException {
         if (userPass == null) {
             throw new AniDBException(AniDBException.CLIENT_USER, "No AniDB login is set.");
         }

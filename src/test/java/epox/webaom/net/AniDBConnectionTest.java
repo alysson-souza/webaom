@@ -34,8 +34,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -238,19 +240,55 @@ class AniDBConnectionTest {
     @Test
     void keepAliveActionOnlyPingsWhenNatIsEnabled() throws Exception {
         TestConnection disabled = connection(settings(false));
+        disabled.setKeepAliveExecutor(Runnable::run);
         disabled.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "timer"));
         assertTrue(disabled.commands.isEmpty());
 
         TestConnection enabled = connection(settings(true));
+        enabled.setKeepAliveExecutor(Runnable::run);
         enabled.respond(response("300 PONG"));
         enabled.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "timer"));
         assertTrue(enabled.commands.getFirst().startsWith("PING"));
 
         TestConnection timeout = connection(settings(true));
+        timeout.setKeepAliveExecutor(Runnable::run);
         timeout.fail(new SocketTimeoutException("timeout"));
         timeout.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "timer"));
         timeout.disconnect();
         assertEquals(1, timeout.commands.size());
+    }
+
+    @Test
+    void keepAlivePingWaitsForTheRequestInFlightInsteadOfInterleavingWithIt() throws Exception {
+        TestConnection connection = connection(settings(true));
+        CountDownLatch requestSent = new CountDownLatch(1);
+        CountDownLatch releaseReply = new CountDownLatch(1);
+        connection.holdNextReply(requestSent, releaseReply);
+        connection.respond(response("220 FILE\ndata"));
+        connection.respond(response("300 PONG"));
+        ExecutorService network = Executors.newSingleThreadExecutor();
+        ExecutorService keepAlive = Executors.newSingleThreadExecutor();
+        connection.setKeepAliveExecutor(keepAlive);
+        try {
+            Future<AniDBConnectionResponse> request = network.submit(() -> connection.send("FILE", "size=1", true));
+            assertTrue(requestSent.await(2, TimeUnit.SECONDS));
+
+            connection.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "timer"));
+            Thread.sleep(300);
+            assertEquals(1, connection.commands.size(), "the ping must not be sent while a reply is awaited");
+
+            releaseReply.countDown();
+            assertEquals(220, request.get(2, TimeUnit.SECONDS).code);
+            keepAlive.shutdown();
+            assertTrue(keepAlive.awaitTermination(2, TimeUnit.SECONDS));
+            assertEquals(2, connection.commands.size());
+            assertTrue(connection.commands.get(1).startsWith("PING tag="));
+        } finally {
+            releaseReply.countDown();
+            network.shutdownNow();
+            keepAlive.shutdownNow();
+            connection.disconnect();
+        }
     }
 
     @Test
@@ -459,8 +497,10 @@ class AniDBConnectionTest {
     private static final class TestConnection extends AniDBConnection {
         private final RecordingLog log;
         private final Deque<Object> results = new ArrayDeque<>();
-        private final List<String> commands = new ArrayList<>();
-        private final List<Boolean> waitFlags = new ArrayList<>();
+        private final List<String> commands = Collections.synchronizedList(new ArrayList<>());
+        private final List<Boolean> waitFlags = Collections.synchronizedList(new ArrayList<>());
+        private CountDownLatch heldRequestSent;
+        private CountDownLatch heldReplyRelease;
 
         TestConnection(RecordingLog log, AniDBConnectionSettings settings) {
             super(log, settings);
@@ -475,6 +515,12 @@ class AniDBConnectionTest {
             results.addLast(new Failure(exception));
         }
 
+        /** Makes the next request wait for its reply until {@code release} opens, signalling {@code sent} once sent. */
+        void holdNextReply(CountDownLatch sent, CountDownLatch release) {
+            heldRequestSent = sent;
+            heldReplyRelease = release;
+        }
+
         String tagFromCommand(int index) {
             String command = commands.get(index);
             return command.substring(command.indexOf("tag=") + 4);
@@ -484,6 +530,17 @@ class AniDBConnectionTest {
         AniDBConnectionResponse sendRaw(String command, boolean wait) throws IOException, AniDBException {
             commands.add(command);
             waitFlags.add(wait);
+            CountDownLatch release = heldReplyRelease;
+            if (release != null) {
+                heldReplyRelease = null;
+                heldRequestSent.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new AniDBException(AniDBException.CLIENT_SYSTEM, ex.getMessage());
+                }
+            }
             if (results.isEmpty()) {
                 return null;
             }
