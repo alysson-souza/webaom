@@ -637,18 +637,8 @@ public class DiskIOManager implements Runnable {
         }
 
         for (File sibling : siblings) {
-            String siblingName = sibling.getName();
-            int extIndex = siblingName.lastIndexOf('.');
-            String destName;
-            if (extIndex > 0) {
-                destName = destinationFile
-                                .getName()
-                                .substring(0, destinationFile.getName().lastIndexOf('.'))
-                        + siblingName.substring(extIndex);
-            } else {
-                destName = siblingName;
-            }
-            File destSibling = new File(destParent, destName);
+            File destSibling =
+                    new File(destParent, JobManager.siblingDestinationName(sibling.getName(), destinationFile));
             if (destSibling.exists()) {
                 continue;
             }

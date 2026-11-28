@@ -510,18 +510,7 @@ public final class JobManager {
         }
 
         for (File sibling : siblings) {
-            String siblingName = sibling.getName();
-            int extIndex = siblingName.lastIndexOf('.');
-            String destName;
-            if (extIndex > 0) {
-                destName = destinationFile
-                                .getName()
-                                .substring(0, destinationFile.getName().lastIndexOf('.'))
-                        + siblingName.substring(extIndex);
-            } else {
-                destName = siblingName;
-            }
-            File destSibling = new File(destParent, destName);
+            File destSibling = new File(destParent, siblingDestinationName(sibling.getName(), destinationFile));
             if (destSibling.exists()) {
                 continue;
             }
@@ -531,6 +520,21 @@ public final class JobManager {
                 AppContext.gui.println("Renamed sibling: " + sibling.getName());
             }
         }
+    }
+
+    /**
+     * Names a sibling such as {@code episode.srt} after the renamed file, keeping the sibling's extension. A sibling
+     * without an extension keeps its name.
+     */
+    static String siblingDestinationName(String siblingName, File destinationFile) {
+        int extIndex = siblingName.lastIndexOf('.');
+        if (extIndex <= 0) {
+            return siblingName;
+        }
+        String destinationName = destinationFile.getName();
+        int destinationDot = destinationName.lastIndexOf('.');
+        String destinationBase = destinationDot > 0 ? destinationName.substring(0, destinationDot) : destinationName;
+        return destinationBase + siblingName.substring(extIndex);
     }
 
     private static String getBaseName(File file) {

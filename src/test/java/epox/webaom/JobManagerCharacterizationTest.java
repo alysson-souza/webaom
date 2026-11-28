@@ -19,7 +19,6 @@ package epox.webaom;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -276,15 +275,17 @@ class JobManagerCharacterizationTest {
     }
 
     @Test
-    void siblingMoveWithoutDestinationExtensionThrowsForAnExtensionSibling() throws Exception {
+    void siblingMoveWithoutDestinationExtensionNamesTheSiblingAfterTheWholeDestinationName() throws Exception {
         Path sourceDirectory = Files.createDirectory(temporaryDirectory.resolve("siblings"));
         File source = Files.createFile(sourceDirectory.resolve("episode")).toFile();
         Files.createFile(sourceDirectory.resolve("episode.srt"));
         Path destinationDirectory = Files.createDirectory(temporaryDirectory.resolve("renamed"));
         File destination = destinationDirectory.resolve("renamed").toFile();
 
-        // TODO: Review extension handling when a destination has no dot. Current behavior indexes at -1.
-        assertThrows(StringIndexOutOfBoundsException.class, () -> JobManager.moveSiblingFiles(source, destination));
+        JobManager.moveSiblingFiles(source, destination);
+
+        assertTrue(Files.isRegularFile(destinationDirectory.resolve("renamed.srt")));
+        assertFalse(Files.exists(sourceDirectory.resolve("episode.srt")));
     }
 
     private Job normalJob(String name, int status) throws Exception {
