@@ -389,6 +389,23 @@ class CliApplicationMylistTest {
     }
 
     @Test
+    void illegalInputDuringMylistWritesStopsTheBatchAsNeedingTheUser() throws Exception {
+        AniDBFileClient client = identifiedClient();
+        when(client.addToMylist(any(Job.class), any(), any()))
+                .thenThrow(new AniDBException(AniDBException.ILLEGAL_INPUT, "Illegal Input or Access Denied"));
+        List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"));
+
+        CliException stopped = assertThrows(CliException.class, () -> application(client)
+                .mylist(files, CliApplication.MylistAction.ADD, CliApplication.MylistOverrides.none(), silentOutput()));
+
+        // Reply 505: sending the same request again later gets the same answer.
+        assertEquals(4, stopped.exitCode());
+        assertTrue(stopped.getMessage().contains("illegal input or access denied"), stopped.getMessage());
+        assertFalse(stopped.getMessage().contains("again later is safe"), stopped.getMessage());
+        verify(client, times(1)).addToMylist(any(Job.class), any(), any());
+    }
+
+    @Test
     void timeoutDuringMylistRemoveStopsTheBatchAsUnavailable() throws Exception {
         AniDBFileClient client = identifiedClient(654);
         when(client.removeFromMylist(anyInt(), anyString()))

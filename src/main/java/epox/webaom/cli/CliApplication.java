@@ -2256,7 +2256,8 @@ public final class CliApplication implements AutoCloseable {
         String advice = anidbAdvice(exception);
         if (exception.is(AniDBException.USER_BANNED)
                 || exception.is(AniDBException.CLIENT_BANNED)
-                || exception.is(AniDBException.CLIENT_OUTDATED)) {
+                || exception.is(AniDBException.CLIENT_OUTDATED)
+                || exception.is(AniDBException.ILLEGAL_INPUT)) {
             return anidbHeadline(exception) + " " + advice.replace(System.lineSeparator(), " ");
         }
         return anidbHeadline(exception);
@@ -2278,6 +2279,9 @@ public final class CliApplication implements AutoCloseable {
         if (exception.is(AniDBException.CLIENT_OUTDATED)) {
             return "AniDB requires a newer version of WebAOM.";
         }
+        if (exception.is(AniDBException.ILLEGAL_INPUT)) {
+            return "AniDB refused the request as illegal input or access denied.";
+        }
         return usefulMessage(exception);
     }
 
@@ -2292,6 +2296,10 @@ public final class CliApplication implements AutoCloseable {
         }
         if (exception.is(AniDBException.CLIENT_OUTDATED)) {
             return "Update WebAOM to the latest release.";
+        }
+        if (exception.is(AniDBException.ILLEGAL_INPUT)) {
+            return "Running the same command again unchanged will not help. Check the AniDB login and any MyList "
+                    + "values it sends, such as source, storage and note.";
         }
         if (CliExitCode.forAniDB(exception) == CliExitCode.UNAVAILABLE) {
             return "Running the same command again later is safe.";

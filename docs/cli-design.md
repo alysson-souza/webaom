@@ -572,7 +572,8 @@ time, which is fine for a nightly job.
 
 A timeout or lost connection gets a different message and exit code 3, because retrying later is
 safe. Reply 504 means this version of WebAOM is banned. Its message tells the user to update, and
-it exits 4, because waiting won't fix it.
+it exits 4, because waiting won't fix it. Reply 505 (illegal input or access denied) also exits 4:
+AniDB gives the same answer to the same request later.
 
 ## First run
 
@@ -661,7 +662,7 @@ to restore their rules before the first `process --apply`.
 | 1 | At least one file failed or is unknown to AniDB, in a preview or an applied run; the rest were processed | same |
 | 2 | Usage error: bad flags or values, a named path that doesn't exist, or a prompt was needed with no terminal | same, but also covered 3, 4 and 5 |
 | 3 | AniDB unavailable for now: timeout, lost connection, or another WebAOM process holds the AniDB session; try again later | was 2 |
-| 4 | Needs the user to fix something: login rejected, credentials missing or unreadable, this WebAOM version banned (504), config unreadable, database won't open, schema too new, upgrade declined | was 1 or 2 |
+| 4 | Needs the user to fix something: login rejected, credentials missing or unreadable, this WebAOM version banned (504), a request refused as illegal input or access denied (505), config unreadable, database won't open, schema too new, upgrade declined | was 1 or 2 |
 | 5 | AniDB ban (555); do not retry soon | was 2 |
 | 130 | Cancelled at a prompt or by Ctrl-C | same |
 

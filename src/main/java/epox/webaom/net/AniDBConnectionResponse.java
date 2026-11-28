@@ -187,7 +187,7 @@ public class AniDBConnectionResponse {
             case CLIENT_VERSION_OUTDATED:
                 throw new AniDBException(AniDBException.CLIENT_OUTDATED);
             case ILLEGAL_INPUT_OR_ACCESS_DENIED:
-                throw new AniDBException(AniDBException.CLIENT_BUG, "Illegal Input or Access Denied");
+                throw new AniDBException(AniDBException.ILLEGAL_INPUT, "Illegal Input or Access Denied");
             default:
                 separatorIndex = rawResponse.indexOf('\n');
                 if (separatorIndex > 0) {

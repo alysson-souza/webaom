@@ -31,7 +31,7 @@ public final class CliExitCode {
     public static final int USAGE = 2;
     /** AniDB is unavailable for now (timeout, lost connection); trying again later is safe. */
     public static final int UNAVAILABLE = 3;
-    /** A person has to fix something: credentials, configuration, database, or this WebAOM version. */
+    /** A person has to fix something: credentials, configuration, database, WebAOM version, or a refused request. */
     public static final int NEEDS_USER = 4;
     /** AniDB reported a temporary ban (reply 555); do not retry soon. */
     public static final int BANNED = 5;
@@ -47,7 +47,8 @@ public final class CliExitCode {
         }
         if (exception.is(AniDBException.CLIENT_USER)
                 || exception.is(AniDBException.CLIENT_BANNED)
-                || exception.is(AniDBException.CLIENT_OUTDATED)) {
+                || exception.is(AniDBException.CLIENT_OUTDATED)
+                || exception.is(AniDBException.ILLEGAL_INPUT)) {
             return NEEDS_USER;
         }
         return UNAVAILABLE;

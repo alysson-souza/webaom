@@ -110,7 +110,7 @@ class AniDBConnectionResponseTest {
         assertExceptionCode("502 ACCESS DENIED", AniDBException.CLIENT_USER);
         assertExceptionCode("503 CLIENT VERSION OUTDATED", AniDBException.CLIENT_OUTDATED);
         assertExceptionCode("504 CLIENT BANNED", AniDBException.CLIENT_BANNED);
-        assertExceptionCode("505 ILLEGAL INPUT", AniDBException.CLIENT_BUG);
+        assertExceptionCode("505 ILLEGAL INPUT", AniDBException.ILLEGAL_INPUT);
     }
 
     @Test
