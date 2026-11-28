@@ -271,13 +271,13 @@ class AniDBConnectionTest {
     }
 
     @Test
-    void loopbackTransportDecodesCompressedUtf8AndSkipsWrongAndMissingTags() throws Exception {
+    void loopbackTransportDecodesCompressedUtf8AndSkipsEmptyWrongAndMissingTagReplies() throws Exception {
         try (DatagramSocket server = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
             server.setSoTimeout((int) Duration.ofSeconds(2).toMillis());
             DebugConnection connection = new DebugConnection(socketSettings(0, server.getLocalPort()));
             assertTrue(connection.connect());
             ExecutorService executor = Executors.newSingleThreadExecutor();
-            Future<?> serverTask = executor.submit(() -> serveWrongAndMissingTagsThenCompressedUtf8(server));
+            Future<?> serverTask = executor.submit(() -> serveEmptyWrongAndMissingTagsThenCompressedUtf8(server));
             try {
                 AniDBConnectionResponse result = connection.send("FILE", "user=u&pass=secret&enc=utf8", true);
 
@@ -373,7 +373,7 @@ class AniDBConnectionTest {
         return new AniDBConnectionResponse(null, 0, raw);
     }
 
-    private static void serveWrongAndMissingTagsThenCompressedUtf8(DatagramSocket server) {
+    private static void serveEmptyWrongAndMissingTagsThenCompressedUtf8(DatagramSocket server) {
         try {
             byte[] requestBuffer = new byte[4096];
             DatagramPacket request = new DatagramPacket(requestBuffer, requestBuffer.length);
@@ -382,6 +382,7 @@ class AniDBConnectionTest {
             int tagIndex = command.indexOf("tag=");
             String tag = command.substring(tagIndex + 4, tagIndex + 10);
 
+            send(server, request, new byte[0]);
             send(server, request, "t99999 220 FILE\nignored\n".getBytes(StandardCharsets.UTF_8));
             send(server, request, "220 FILE\nuntagged\n".getBytes(StandardCharsets.UTF_8));
             send(server, request, compress(tag + " 220 FILE\ncafé\n"));

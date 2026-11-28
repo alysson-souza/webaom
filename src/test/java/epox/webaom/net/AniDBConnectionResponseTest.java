@@ -77,14 +77,14 @@ class AniDBConnectionResponseTest {
     }
 
     @Test
-    void malformedAndServerFailureRepliesMapToCurrentExceptions() {
-        AniDBException malformed =
-                assertThrows(AniDBException.class, () -> new AniDBConnectionResponse(null, 0, "abc response"));
-        assertTrue(malformed.is(AniDBException.ANIDB_SERVER_ERROR));
-        assertEquals("Unexpected response", malformed.getMessage());
-
-        // TODO: Review whether a truncated response should map to AniDBException like other malformed replies.
-        assertThrows(StringIndexOutOfBoundsException.class, () -> new AniDBConnectionResponse(null, 0, "2"));
+    void malformedTruncatedAndServerFailureRepliesMapToAniDBExceptions() {
+        for (String malformedReply : new String[] {"abc response", "", "2", "220", "200 LOGIN"}) {
+            AniDBException malformed =
+                    assertThrows(AniDBException.class, () -> new AniDBConnectionResponse(null, 0, malformedReply));
+            assertTrue(malformed.is(AniDBException.ANIDB_SERVER_ERROR), malformedReply);
+            assertEquals("Unexpected response", malformed.getMessage());
+        }
+        assertExceptionCode("504 BANNED", AniDBException.CLIENT_BANNED);
 
         AniDBException serverFailure =
                 assertThrows(AniDBException.class, () -> new AniDBConnectionResponse(null, 0, "601 OUT OF SERVICE"));

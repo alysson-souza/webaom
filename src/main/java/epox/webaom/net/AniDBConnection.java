@@ -530,7 +530,7 @@ public class AniDBConnection implements ActionListener {
                 throw new AniDBException(AniDBException.ENCRYPTION);
             }
         }
-        if (buffer.length > 1 && buffer[0] == 0 && buffer[1] == 0) {
+        if (length > 1 && buffer[0] == 0 && buffer[1] == 0) {
             try {
                 Inflater decompressor = new Inflater();
                 decompressor.setInput(buffer, 2, length - 2);
@@ -546,7 +546,9 @@ public class AniDBConnection implements ActionListener {
             byte[] rawData = new byte[length];
             System.arraycopy(buffer, 0, rawData, 0, length);
             String responseString = new String(rawData, encoding);
-            responseString = responseString.substring(0, responseString.length() - 1);
+            if (responseString.endsWith("\n")) {
+                responseString = responseString.substring(0, responseString.length() - 1);
+            }
             debug("< " + responseString);
             return new AniDBConnectionResponse(currentTag, TAG_LENGTH, responseString);
         } catch (TagMismatchException ex) {

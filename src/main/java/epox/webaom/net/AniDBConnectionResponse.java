@@ -143,10 +143,16 @@ public class AniDBConnectionResponse {
             }
         }
         try {
-            code = Integer.parseInt(rawResponse.substring(0, 3));
-        } catch (NumberFormatException e) {
+            parse(rawResponse);
+        } catch (IndexOutOfBoundsException | NumberFormatException e) {
+            // Too short or garbled to read, such as a datagram cut off in transit.
             throw new AniDBException(AniDBException.ANIDB_SERVER_ERROR, "Unexpected response");
         }
+        data = StringUtilities.htmldesc(data);
+    }
+
+    private void parse(String rawResponse) throws AniDBException, SocketTimeoutException {
+        code = Integer.parseInt(rawResponse.substring(0, 3));
 
         if ((code > 600 && code < 700) && code != 602) {
             throw new AniDBException(AniDBException.ANIDB_SERVER_ERROR, rawResponse);
@@ -177,8 +183,6 @@ public class AniDBConnectionResponse {
             case SERVER_BUSY:
                 throw new SocketTimeoutException();
             case CLIENT_BANNED:
-                message = rawResponse.substring(4, 17);
-                // data = rawResponse.substring(18);
                 throw new AniDBException(AniDBException.CLIENT_BANNED);
             case CLIENT_VERSION_OUTDATED:
                 throw new AniDBException(AniDBException.CLIENT_OUTDATED);
@@ -193,7 +197,6 @@ public class AniDBConnectionResponse {
                     message = rawResponse.substring(4);
                 }
         }
-        data = StringUtilities.htmldesc(data);
     }
 
     /**
