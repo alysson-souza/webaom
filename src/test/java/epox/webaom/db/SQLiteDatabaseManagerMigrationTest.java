@@ -18,10 +18,12 @@ package epox.webaom.db;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import epox.webaom.data.Group;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -251,6 +253,36 @@ class SQLiteDatabaseManagerMigrationTest {
                 ResultSet rs = statement.executeQuery("select count(*) from sqlite_master where name='vtb'")) {
             assertTrue(rs.next());
             assertEquals(0, rs.getInt(1));
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_fileThatIsNoDatabase_failsWithTheReasonInsteadOfReadingAsEmpty() throws Exception {
+        Path dbPath =
+                Files.writeString(tempDir.resolve("notes.sqlite"), "these are notes, not a database\n".repeat(200));
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertFalse(manager.isConnected());
+        assertNotNull(manager.getSchemaFailureDetail());
+        assertTrue(manager.getSchemaFailureDetail().contains("not a database"), manager.getSchemaFailureDetail());
+    }
+
+    @Test
+    void initializeWithoutMigrating_databaseLockedByAnotherConnection_failsInsteadOfReadingAsEmpty() throws Exception {
+        Path dbPath = tempDir.resolve("locked.sqlite");
+        createFutureVersionDatabase(dbPath, 9);
+        try (Connection holder = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = holder.createStatement()) {
+            statement.execute("BEGIN EXCLUSIVE");
+            statement.executeUpdate("UPDATE vtb SET ver=9");
+
+            SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+            assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+            assertNotNull(manager.getSchemaFailureDetail());
+            statement.execute("ROLLBACK");
         }
     }
 

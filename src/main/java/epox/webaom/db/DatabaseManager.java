@@ -404,12 +404,24 @@ public abstract class DatabaseManager {
                 }
             }
         }
-        ResultSet version = query("select ver from vtb", true);
-        if (version == null) {
-            return NO_SCHEMA;
+        ResultSet read = query("select ver from vtb", true);
+        if (read == null) {
+            // query() hides why the read failed. Only a missing table means no schema: a file that is no database
+            // or a lock held past the busy timeout fails here, and a table that cannot be read fails below.
+            if (!tableExists("vtb")) {
+                return NO_SCHEMA;
+            }
+            read = statement.executeQuery("select ver from vtb");
         }
-        try (version) {
+        try (ResultSet version = read) {
             return version.next() ? version.getInt(1) : NO_SCHEMA;
+        }
+    }
+
+    /** Whether the database's catalog lists a table of this name, so that a failed read is not taken for none. */
+    private boolean tableExists(String tableName) throws SQLException {
+        try (ResultSet tables = connection.getMetaData().getTables(connection.getCatalog(), null, tableName, null)) {
+            return tables.next();
         }
     }
 

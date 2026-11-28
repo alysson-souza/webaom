@@ -90,6 +90,7 @@ Unreleased:
 *Text from AniDB or an imported database with something like `&#12` directly followed by another such code, as in `&#12&#65;`, no longer loses the `&#12`.
 *Desktop app: with Keep-Alive on behind a router that changes your port, the keep-alive ping now goes out after 3 idle minutes as intended. Before, it went out only about every 30 minutes, so the router could forget the connection and AniDB would ask you to log in again.
 *A very long session, after 100,000 requests to AniDB, no longer fails every reply from then on with "Unexpected response".
+*Command line: `doctor`, `jobs list`, `jobs show` and `mylist status` now report a database they cannot read, such as a file that is not a database or one locked by another program. Before, they treated it as empty: `doctor` called it fine and the listings showed nothing.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

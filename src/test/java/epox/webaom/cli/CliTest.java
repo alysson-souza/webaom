@@ -18,6 +18,7 @@ package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -627,6 +628,28 @@ class CliTest {
         assertFalse(invocation.out().contains("secret"));
         assertFalse(invocation.err().contains("alice"));
         assertFalse(invocation.err().contains("secret"));
+    }
+
+    @Test
+    void readingCommandsReportAFileThatIsNoDatabaseInsteadOfFindingNothingStored() throws Exception {
+        Path config = temporaryDirectory.resolve("not-a-database-config");
+        Path dbPath = Files.writeString(temporaryDirectory.resolve("notes.sqlite"), "notes\n".repeat(500));
+        Options options = new Options(config);
+        options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + dbPath);
+        assertTrue(options.saveToFileUnchecked());
+
+        Invocation doctor = invoke("doctor", "--config", config.toString(), "--format", "jsonl");
+        Invocation jobs = invoke("jobs", "list", "--config", config.toString());
+
+        String databaseCheck = doctor.out()
+                .lines()
+                .filter(line -> line.startsWith("{\"check\":\"database\""))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(databaseCheck.startsWith("{\"check\":\"database\",\"ok\":false,"), databaseCheck);
+        assertTrue(databaseCheck.contains("not a database"), databaseCheck);
+        assertNotEquals(0, jobs.exitCode(), jobs.out());
+        assertTrue(jobs.err().contains("not a database"), jobs.err());
     }
 
     @Test
