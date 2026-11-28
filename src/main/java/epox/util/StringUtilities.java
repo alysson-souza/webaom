@@ -223,6 +223,13 @@ public final class StringUtilities {
         for (int index = 0; index < length; index++) {
             currentChar = source.charAt(index);
             if (currentChar == '&' && index < (length - 2)) {
+                if (inNumericRef) {
+                    // A new reference ends the unterminated one, which stays as text.
+                    inNumericRef = false;
+                    result.append('&');
+                    result.append('#');
+                    result.append(numericCode);
+                }
                 if (source.charAt(index + 1) == '#') {
                     inNumericRef = true;
                     index++;

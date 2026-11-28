@@ -72,6 +72,8 @@ class StringUtilitiesTest {
         assertEquals("&#12x;", StringUtilities.htmldesc("&#12x;"));
         assertEquals("plain;", StringUtilities.htmldesc("plain;"));
         assertEquals("prefix&#65", StringUtilities.htmldesc("prefix&#65"));
+        assertEquals("x &#12A", StringUtilities.htmldesc("x &#12&#65;"));
+        assertEquals("&#12&amp;", StringUtilities.htmldesc("&#12&amp;"));
     }
 
     @Test
