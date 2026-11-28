@@ -97,9 +97,9 @@ public class NetworkIOManager implements Runnable {
                     } else {
                         e.printStackTrace();
                         String message = e.getMessage();
-                        timedOut = message != null && message.contains("TIME OUT");
+                        timedOut = message.contains("TIME OUT");
                         AppContext.gui.status1(message);
-                        AppContext.gui.showMessage(" " + ((message == null) ? "Null pointer exception." : message));
+                        AppContext.gui.showMessage(" " + message);
                         if (!e.is(AniDBException.ENCRYPTION)) {
                             AppContext.gui.kill();
                             AppContext.gui.handleFatalError(true);
@@ -161,12 +161,7 @@ public class NetworkIOManager implements Runnable {
             return true;
         }
 
-        String message = exception.getMessage();
-        if (message == null) {
-            return false;
-        }
-
-        String lowercaseMessage = message.toLowerCase();
+        String lowercaseMessage = exception.getMessage().toLowerCase();
         return lowercaseMessage.contains("interrupted")
                 || lowercaseMessage.contains("socket closed")
                 || lowercaseMessage.contains("socket")

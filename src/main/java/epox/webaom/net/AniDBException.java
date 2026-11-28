@@ -35,8 +35,9 @@ public class AniDBException extends Exception {
         this(code, defaultMsg(code));
     }
 
+    /** A null {@code msg} falls back to the category's default text, so every failure has something to show. */
     public AniDBException(int code, String msg) {
-        super(msg);
+        super(msg != null ? msg : defaultMsg(code));
         this.code = code;
     }
 

@@ -312,14 +312,14 @@ class NetworkIOManagerTest {
     }
 
     @Test
-    void nullAniDBFailureUsesTheLegacyNullPointerMessage() throws Exception {
+    void aniDBFailureWithoutAMessageShowsTheDefaultErrorText() throws Exception {
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenThrow(new AniDBException(AniDBException.CLIENT_USER, null));
 
         connectedManager(connection).run();
 
-        // TODO: Review whether a null protocol error should still be presented as a null pointer exception.
-        verify(gui).showMessage(" Null pointer exception.");
+        verify(gui).status1("Unknown Error.");
+        verify(gui).showMessage(" Unknown Error.");
         verify(gui).kill();
     }
 
