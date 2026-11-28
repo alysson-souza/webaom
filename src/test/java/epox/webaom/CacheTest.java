@@ -289,7 +289,7 @@ class CacheTest {
     }
 
     @Test
-    void parsingReusesCachedEntitiesAndCharacterizesMalformedYears() throws IOException {
+    void parsingReusesCachedEntitiesAndKeepsTheCachedYearsWhenTheYearIsMalformed() throws IOException {
         Cache cache = new Cache();
         when(AppContext.databaseManager.update(anyInt(), any(), anyInt())).thenReturn(true);
         Job firstJob = new Job(Files.createFile(tempDir.resolve("first.mkv")).toFile(), Job.HASHWAIT);
@@ -306,9 +306,8 @@ class CacheTest {
         assertSame(first.getAnime(), second.getAnime());
         assertSame(first.getEpisode(), second.getEpisode());
         assertSame(first.getGroup(), second.getGroup());
-        // TODO: Review whether malformed year metadata should overwrite a previously valid cached year with zero.
-        assertEquals(0, second.getAnime().year);
-        assertEquals(0, second.getAnime().endYear);
+        assertEquals(2020, second.getAnime().year);
+        assertEquals(2022, second.getAnime().endYear);
         assertTrue(AppContext.animeTreeRoot.has(second.getAnime()));
     }
 
