@@ -195,7 +195,7 @@ class CacheTest {
     }
 
     @Test
-    void statsAndClearReflectAllThreeCacheMaps() {
+    void statsSummaryAndClearReportEachCacheMapCount() {
         Cache cache = new Cache();
         cache.add(buildAnime(1), 0, DatabaseManager.INDEX_ANIME);
         cache.add(buildAnime(2), 0, DatabaseManager.INDEX_ANIME);
@@ -203,8 +203,7 @@ class CacheTest {
         cache.add(new Group(4), 0, DatabaseManager.INDEX_GROUP);
 
         assertEquals("2,1,1", cache.stats());
-        // TODO: Review the legacy summary, which reports the anime count in the Group field.
-        assertEquals("Anime: 2, Episode: 1, Group: 2", cache.toString());
+        assertEquals("Anime: 2, Episode: 1, Group: 1", cache.toString());
 
         cache.clear();
 

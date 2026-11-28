@@ -94,7 +94,7 @@ public class Cache {
     public String toString() {
         return "Anime: " + cacheMaps[DatabaseManager.INDEX_ANIME].size() + ", Episode: "
                 + cacheMaps[DatabaseManager.INDEX_EPISODE].size() + ", Group: "
-                + cacheMaps[DatabaseManager.INDEX_ANIME].size();
+                + cacheMaps[DatabaseManager.INDEX_GROUP].size();
     }
 
     public void clear() {
