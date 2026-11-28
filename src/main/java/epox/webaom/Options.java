@@ -93,6 +93,10 @@ public class Options {
     /** Secondary separator character (ASCII STX) for section boundaries. */
     /** Ends each section and each string value in the configuration file, so no value can hold it. */
     public static final String SECTION_SEPARATOR = "\2";
+    /** Stands for an empty string value, which the file cannot hold as an empty token. */
+    private static final String EMPTY_STRING_TOKEN = "null";
+    /** Marks a string value that would otherwise read as {@link #EMPTY_STRING_TOKEN} (ASCII ETX). */
+    private static final String LITERAL_STRING_ESCAPE = "\3";
 
     /** Serializes saves within this JVM; the lock file serializes them between processes. */
     private static final Object SAVE_MONITOR = new Object();
@@ -487,7 +491,7 @@ public class Options {
         for (int index = 0; index < STRING_OPTIONS_COUNT; index++) {
             // A separator inside a value would end it early and shift every later string, the login included.
             String value = stringOptions[index] == null ? null : stringOptions[index].replace(SECTION_SEPARATOR, "");
-            encodedStrings += ((value == null || value.isEmpty()) ? "null" : value) + SECTION_SEPARATOR;
+            encodedStrings += encodeString(value) + SECTION_SEPARATOR;
         }
         return encodedStrings;
     }
@@ -500,8 +504,30 @@ public class Options {
             } else {
                 tokenValue = null;
             }
-            stringOptions[index] = (tokenValue == null || tokenValue.equals("null")) ? "" : tokenValue;
+            stringOptions[index] = decodeString(tokenValue);
         }
+    }
+
+    // The tokenizer skips empty tokens, so an empty value is written as "null", as every earlier version did. A
+    // value that is itself "null", or starts with the escape, is written behind the escape to keep it apart.
+    private static String encodeString(String value) {
+        if (value == null || value.isEmpty()) {
+            return EMPTY_STRING_TOKEN;
+        }
+        if (value.equals(EMPTY_STRING_TOKEN) || value.startsWith(LITERAL_STRING_ESCAPE)) {
+            return LITERAL_STRING_ESCAPE + value;
+        }
+        return value;
+    }
+
+    private static String decodeString(String token) {
+        if (token == null || token.equals(EMPTY_STRING_TOKEN)) {
+            return "";
+        }
+        if (token.startsWith(LITERAL_STRING_ESCAPE)) {
+            return token.substring(LITERAL_STRING_ESCAPE.length());
+        }
+        return token;
     }
 
     /**

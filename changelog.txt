@@ -74,6 +74,7 @@ Unreleased:
 *Desktop app: a file added again while its saved job was still waiting, for example to be added to MyList, now carries on with that step instead of staying stuck waiting.
 *Desktop app: a new file at a path WebAOM had already renamed a file away from, such as a re-downloaded episode, can be added to the job list again. Before, it was silently ignored until WebAOM was restarted.
 *Desktop app: a database address of a type WebAOM doesn't support now says so in the log and leaves the field editable. Before, it tried the address as an SQLite database and reported only a connection failure.
+*A setting whose value is the word `null`, such as a MyList note set with `config set mylist.other null`, is now kept. Before, it was read back as empty.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

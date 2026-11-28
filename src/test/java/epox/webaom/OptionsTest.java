@@ -127,6 +127,36 @@ class OptionsTest {
     }
 
     @Test
+    void roundTrip_valueSpelledNull_isKeptApartFromAnEmptyValue() {
+        Options original = new Options();
+        original.setString(Options.STR_OTHER_INFO, "null");
+        original.setString(Options.STR_STORAGE, "");
+        original.setString(Options.STR_SOURCE_FOLDER, "\u0003null");
+
+        Options decoded = new Options();
+        assertTrue(decoded.decodeAllOptions(original.encodeAllOptions()));
+
+        assertEquals("null", decoded.getString(Options.STR_OTHER_INFO));
+        assertEquals("", decoded.getString(Options.STR_STORAGE));
+        assertEquals("\u0003null", decoded.getString(Options.STR_SOURCE_FOLDER));
+    }
+
+    @Test
+    void decode_configWrittenByEarlierVersions_readsNullAsAnEmptyValue() {
+        Options original = new Options();
+        original.setString(Options.STR_STORAGE, "shelf");
+        String encoded = original.encodeAllOptions();
+        String earlierFormat = encoded.replace(
+                Options.SECTION_SEPARATOR + "shelf" + Options.SECTION_SEPARATOR,
+                Options.SECTION_SEPARATOR + "null" + Options.SECTION_SEPARATOR);
+
+        Options decoded = new Options();
+        assertTrue(decoded.decodeAllOptions(earlierFormat));
+
+        assertEquals("", decoded.getString(Options.STR_STORAGE));
+    }
+
+    @Test
     void decode_oldConfigWithOnlyOneThemeSlot_migratesCorrectly() {
         // Simulate old config: 20 string slots (no STR_THEME_DARK)
         Options old = new Options();
