@@ -423,15 +423,18 @@ public class DiskIOManager implements Runnable {
 
         AVInfo avInfo = new AVInfo(file);
         long startTime = System.currentTimeMillis();
-        float parseProgress = avInfo.parse();
-        while (AppContext.gui.isDiskIoOk() && parseProgress >= 0) {
-            AppContext.gui.statusProgressBar.setValue((int) (10 * parseProgress));
-            parseProgress = avInfo.parse();
+        try {
+            float parseProgress = avInfo.parse();
+            while (AppContext.gui.isDiskIoOk() && parseProgress >= 0) {
+                AppContext.gui.statusProgressBar.setValue((int) (10 * parseProgress));
+                parseProgress = avInfo.parse();
+            }
+            if (parseProgress < 0) {
+                job.avFileInfo = avInfo.build();
+            }
+        } finally {
+            avInfo.close();
         }
-        if (parseProgress < 0) {
-            job.avFileInfo = avInfo.build();
-        }
-        avInfo.close();
         long endTime = System.currentTimeMillis();
         AppContext.gui.statusProgressBar.setValue(1000);
         AppContext.gui.println("Parsed " + HyperlinkBuilder.formatAsName(file) + " @ "
