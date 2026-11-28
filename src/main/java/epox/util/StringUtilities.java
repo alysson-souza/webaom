@@ -259,6 +259,11 @@ public final class StringUtilities {
                 result.append(currentChar);
             }
         }
+        if (inNumericRef) { // text ended before the reference's ';'
+            result.append('&');
+            result.append('#');
+            result.append(numericCode);
+        }
         return result.toString();
     }
 

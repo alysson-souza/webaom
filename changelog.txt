@@ -59,6 +59,7 @@ Unreleased:
 *Desktop app: in the alternate view, an anime whose total episode count is not known yet shows how complete it is against the latest episode, instead of a negative percentage.
 *When AniDB sends an anime's year in a form WebAOM can't read, the year WebAOM already knew for that anime is kept, instead of turning into 0 in new file names and the anime list.
 *Desktop app: when the audio and video details read from a file can't be understood, parsing that file is marked as failed with the reason, instead of finishing without any details.
+*Titles and other text from AniDB or an imported database that end in something like `&#12` are no longer cut short there.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
