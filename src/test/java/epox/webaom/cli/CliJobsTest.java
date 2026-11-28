@@ -235,6 +235,25 @@ class CliJobsTest {
         assertFalse(Files.exists(absent.getParent()), "the reading commands created " + absent.getParent());
     }
 
+    @Test
+    void anIdentifyThatStopsBeforeAForgottenJobLeavesItForgotten() throws Exception {
+        assertEquals(0, jobs("forget", NARUTO_ED2K).exitCode());
+        Path unseen = Files.writeString(naruto.getParent().resolve("unseen.mkv"), "new content");
+
+        // No login: the run stops after loading every file's job and before processing any of them.
+        Invocation identify = invoke("identify", unseen.toString(), naruto.toString(), "--config", config.toString());
+
+        assertEquals(4, identify.exitCode(), identify.err());
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                Statement statement = connection.createStatement();
+                ResultSet row = statement.executeQuery(
+                        "select jobs_visible, alt_visible from jtb where ed2k='" + NARUTO_ED2K + "'")) {
+            assertTrue(row.next());
+            assertEquals(0, row.getInt(1));
+            assertEquals(1, row.getInt(2));
+        }
+    }
+
     private Invocation jobs(String... arguments) {
         String[] full = new String[arguments.length + 3];
         full[0] = "jobs";
