@@ -72,6 +72,7 @@ Unreleased:
 *Desktop app: a file that was deleted or moved away before hashing is now reported as "File does not exist" instead of "File size less than 1".
 *Desktop app: files AniDB doesn't know are now counted as errors in the job counts and progress bar, instead of as finished.
 *Desktop app: a file added again while its saved job was still waiting, for example to be added to MyList, now carries on with that step instead of staying stuck waiting.
+*Desktop app: a new file at a path WebAOM had already renamed a file away from, such as a re-downloaded episode, can be added to the job list again. Before, it was silently ignored until WebAOM was restarted.
 
 2.6.0 29.08.2026:
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.

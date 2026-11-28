@@ -19,6 +19,7 @@ package epox.webaom;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -82,6 +83,35 @@ class JobListCharacterizationTest {
         assertEquals(1, jobs.size());
         assertNull(jobs.add(path.toFile()));
         assertTrue(jobs.toString().contains("HashSet: 1, ArrayList: 1"));
+    }
+
+    @Test
+    void addFileAcceptsANewFileAtThePathAJobWasRenamedAwayFrom() throws Exception {
+        JobList jobs = new JobList();
+        Path original = Files.createFile(temporaryDirectory.resolve("episode.mkv"));
+        Job renamed = jobs.add(original.toFile());
+        Path destination = temporaryDirectory.resolve("Show - 01.mkv");
+        Files.move(original, destination);
+        jobs.addPath(destination.toFile());
+        JobManager.setJobFile(renamed, destination.toFile());
+        Files.createFile(original);
+
+        Job added = jobs.add(original.toFile());
+
+        assertNotNull(added);
+        assertEquals(original.toFile(), added.getFile());
+    }
+
+    @Test
+    void addFileRejectsTheDestinationOfAPendingMove() throws Exception {
+        JobList jobs = new JobList();
+        Job moving = jobs.add(
+                Files.createFile(temporaryDirectory.resolve("moving.mkv")).toFile());
+        Path destination = Files.createFile(temporaryDirectory.resolve("moved.mkv"));
+        moving.targetFile = destination.toFile();
+        jobs.addPath(destination.toFile());
+
+        assertNull(jobs.add(destination.toFile()));
     }
 
     @Test

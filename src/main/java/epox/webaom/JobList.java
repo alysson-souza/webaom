@@ -189,7 +189,9 @@ public class JobList {
             }
             return null;
         }
-        if (filePathSet.add(file)) { // TODO if update then check against existing files
+        // The path set keeps paths jobs have been renamed away from, so a known path is taken only while a job
+        // is still moving a file there.
+        if (filePathSet.add(file) || !isMoveDestination(file)) {
             Job job = new Job(file, Job.HASHWAIT);
             int status = AppContext.databaseManager.getJob(job, false);
             if (status >= 0 && job.anidbFile != null) {
@@ -200,6 +202,15 @@ public class JobList {
             return job;
         }
         return null;
+    }
+
+    private boolean isMoveDestination(File file) {
+        for (Job job : jobsList) {
+            if (file.equals(job.targetFile)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Job findJob(File file) {
