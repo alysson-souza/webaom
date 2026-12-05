@@ -168,7 +168,8 @@ public record RuleDocument(String renameRules, String moveRules) {
                 ? operation.substring("ASSUME SPECIAL ".length())
                 : operation.substring("ASSUME ".length());
         try {
-            Integer.parseInt(value);
+            // The engine trims the value, so extra spaces before it are fine.
+            Integer.parseInt(value.trim());
         } catch (NumberFormatException exception) {
             errors.add(new Problem(number, 1, "invalid ASSUME value"));
         }

@@ -111,6 +111,13 @@ class RuleDocumentTest {
     }
 
     @Test
+    void acceptsAnAssumeValueAfterExtraSpacesAsTheEngineDoes() {
+        RuleDocument document = RuleDocument.parse("[rename]\nDO ASSUME  12\nDO ASSUME SPECIAL  4\n");
+
+        assertEquals(lines("DO ASSUME  12", "DO ASSUME SPECIAL  4"), document.renameRules());
+    }
+
+    @Test
     void acceptsValidParameterizedOperations() {
         RuleDocument document = RuleDocument.parse("[rename]\n"
                 + "DO ASSUME SPECIAL 12\n"
