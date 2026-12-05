@@ -237,6 +237,7 @@ public class AniDBConnection implements ActionListener {
             noteBan(ex);
             throw ex;
         }
+        aniDBSilent = false;
         return (int) timeUsed;
     }
 

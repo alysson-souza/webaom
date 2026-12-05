@@ -259,6 +259,22 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void logoutIsSentAgainOnceAniDBAnswersAKeepAlivePingAfterAnEarlierSilence() throws Exception {
+        TestConnection connection = loggedInConnection();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            connection.fail(new SocketTimeoutException("timeout"));
+        }
+        assertThrows(AniDBException.class, () -> connection.send("MYLISTADD", "fid=1", true));
+        connection.respond(response("300 PONG"));
+        connection.ping();
+        connection.respond(response("203 LOGGED OUT"));
+
+        assertTrue(connection.logout());
+
+        assertTrue(connection.commands.getLast().startsWith("LOGOUT"), connection.commands.toString());
+    }
+
+    @Test
     void logoutIsSentAgainOnceAniDBRepliesAfterAnEarlierSilence() throws Exception {
         TestConnection connection = loggedInConnection();
         for (int attempt = 0; attempt < 3; attempt++) {
