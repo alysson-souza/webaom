@@ -29,6 +29,7 @@ Unreleased:
 *Desktop app: renaming a file takes along only its own subtitles and keeps their language tag, such as ".en". Before, "Show - 10.srt" could be renamed along with "Show - 1".
 *Desktop app: completion and missing episodes in the alternate view are now right for anime that are still airing or have no known episode count.
 *When the API key saved in WebAOM no longer matches the one in your AniDB profile, for example after changing it on AniDB, WebAOM now says so instead of reporting a timed-out connection. On the command line this exits with 4, since trying again later will not help. `login --help` now explains what the API key is for.
+*Desktop app: on macOS, quitting with Cmd-Q, from the menu or from the Dock now saves your settings as closing the window does. Before, changes such as a new theme or a saved password were lost.
 *Many smaller fixes, including titles cut short at codes such as `&#12`, log lines containing `<` or `&`, `!watched` with an ed2k link, and settings set to the word `null` or containing control characters.
 
 2.6.0 29.08.2026:

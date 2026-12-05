@@ -28,16 +28,19 @@ import epox.swing.layout.WindowPlacement;
 import epox.webaom.cli.Cli;
 import epox.webaom.ui.DialogHelper;
 import java.awt.AWTError;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Rectangle;
+import java.awt.desktop.QuitHandler;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.util.OptionalInt;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import javax.imageio.ImageIO;
@@ -219,14 +222,51 @@ public class WebAOM {
         frame.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosing(java.awt.event.WindowEvent event) {
-                OsAppearanceMonitor.stop();
-                if (AppContext.shutdown(true)) {
+                if (closeApplication()) {
                     System.exit(0);
                 }
             }
         });
+        routeQuitThroughClose();
         startOsAppearanceMonitor();
         AppContext.gui.startup();
+    }
+
+    /**
+     * Makes quitting from the menu, the Dock or Cmd-Q on macOS save and close as the window's close button does.
+     * Otherwise the JVM exits without closing the window, and the session's settings are lost.
+     */
+    private static void routeQuitThroughClose() {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+            Desktop.getDesktop().setQuitHandler(quitHandler(WebAOM::closeApplication));
+        }
+    }
+
+    /** Quits when {@code close} closes the application, and cancels the quit when it is cancelled. */
+    static QuitHandler quitHandler(BooleanSupplier close) {
+        return (event, response) -> {
+            if (close.getAsBoolean()) {
+                response.performQuit();
+            } else {
+                response.cancelQuit();
+            }
+        };
+    }
+
+    private static boolean closeApplication() {
+        return closeApplication(() -> AppContext.shutdown(true), OsAppearanceMonitor::stop);
+    }
+
+    /**
+     * Saves and closes the application, asking about unsaved options unless they are saved automatically. Returns
+     * false when the user cancels; the window then stays open and keeps following the system appearance.
+     */
+    static boolean closeApplication(BooleanSupplier shutdown, Runnable stopAppearanceMonitor) {
+        if (!shutdown.getAsBoolean()) {
+            return false;
+        }
+        stopAppearanceMonitor.run();
+        return true;
     }
 
     private static void startOsAppearanceMonitor() {
