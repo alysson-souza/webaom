@@ -161,6 +161,25 @@ class JobManagerTest {
     }
 
     @Test
+    void jobManagerUpdatePath_destinationNameTheFileSystemListsInAnotherUnicodeForm_isRenamedOnce() throws IOException {
+        File source = Files.writeString(tempDir.resolve("Show.mkv"), "video").toFile();
+        Files.writeString(tempDir.resolve("Show.srt"), "subtitle");
+        // "e" followed by a combining acute accent; macOS lists the name back with a single "é".
+        String destinationName = "Show.Cafe\u0301.mkv";
+        File destination = tempDir.resolve(destinationName).toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+
+        assertTrue(JobManager.updatePath(job, destination));
+
+        assertTrue(destination.exists());
+        assertEquals("video", Files.readString(destination.toPath()));
+        assertEquals("subtitle", Files.readString(tempDir.resolve("Show.Cafe\u0301.srt")));
+        try (java.util.stream.Stream<Path> listed = Files.list(tempDir)) {
+            assertEquals(2, listed.count());
+        }
+    }
+
+    @Test
     void jobManagerUpdatePath_companionHardLinkedToTheVideo_isRenamedWithIt() throws IOException {
         File source = Files.writeString(tempDir.resolve("Show.mkv"), "video").toFile();
         Files.createLink(tempDir.resolve("Show.alternate.mkv"), source.toPath());

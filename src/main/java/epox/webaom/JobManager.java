@@ -21,7 +21,6 @@ import epox.webaom.ui.actions.jobs.JobDeleteScope;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -453,8 +452,9 @@ public final class JobManager {
         String cleanupMessage = "Cleanup after successful rename operation.";
         if (sourcePath.charAt(1) == ':' || destPath.charAt(1) == ':') { // windows (not network)
             if (sourcePath.charAt(0) == destPath.charAt(0)) {
+                File[] companions = siblingFiles(job.currentFile);
                 if (job.currentFile.renameTo(destinationFile)) {
-                    moveSiblingFiles(job.currentFile, destinationFile);
+                    moveSiblingFiles(companions, job.currentFile, destinationFile);
                     AppContext.deleteEmptyFolder(job.currentFile.getParentFile(), cleanupMessage);
                     JobManager.setJobFile(job, destinationFile);
                     AppContext.gui.println("Renamed " + sourceDisplayName + " to " + destDisplayName);
@@ -469,8 +469,9 @@ public final class JobManager {
             return true;
         }
         // TRY TO MOVE: *NIX
+        File[] companions = siblingFiles(job.currentFile);
         if (job.currentFile.renameTo(destinationFile)) { // linux can't rename over partitions
-            moveSiblingFiles(job.currentFile, destinationFile);
+            moveSiblingFiles(companions, job.currentFile, destinationFile);
             AppContext.deleteEmptyFolder(job.currentFile.getParentFile(), cleanupMessage);
             JobManager.setJobFile(job, destinationFile);
             AppContext.gui.println("Renamed " + sourceDisplayName + " to " + destDisplayName);
@@ -496,15 +497,20 @@ public final class JobManager {
         AppContext.dialog2(job.currentFile.getName(), job.convert(AppContext.fileSchemaTemplate));
     }
 
+    /** Moves the companions of {@code sourceFile}, a file not yet renamed, along with it. */
     public static void moveSiblingFiles(File sourceFile, File destinationFile) {
+        moveSiblingFiles(siblingFiles(sourceFile), sourceFile, destinationFile);
+    }
+
+    /**
+     * Moves {@code companions}, listed before {@code sourceFile} was renamed, along with it. Listed afterwards, a
+     * rename within the folder to a name that starts with the old one, such as Show.1080p.mkv for Show.mkv, would
+     * list the renamed file among them, and no comparison of names finds it reliably: file systems may list a name
+     * in another Unicode form or reach the folder through a symlink.
+     */
+    private static void moveSiblingFiles(File[] companions, File sourceFile, File destinationFile) {
         File destParent = destinationFile.getParentFile();
-        for (File sibling : siblingFiles(sourceFile)) {
-            if (sibling.getName().equals(destinationFile.getName())
-                    && isSameFile(sibling.getParentFile(), destinationFile.getParentFile())) {
-                // Renamed within its folder to a name that starts with the old one, such as Show.1080p.mkv for
-                // Show.mkv: the file itself, already renamed, is not one of its companions.
-                continue;
-            }
+        for (File sibling : companions) {
             File destSibling =
                     new File(destParent, siblingDestinationName(sibling.getName(), sourceFile, destinationFile));
             if (destSibling.exists()) {
@@ -516,18 +522,6 @@ public final class JobManager {
             } else {
                 AppContext.gui.println("Renamed sibling: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             }
-        }
-    }
-
-    /**
-     * Whether both name the same folder, through symlinks included. Compared this way rather than file to file, a
-     * companion hard-linked to the renamed file, under its own name, still counts as a companion.
-     */
-    private static boolean isSameFile(File first, File second) {
-        try {
-            return Files.isSameFile(first.toPath(), second.toPath());
-        } catch (IOException | SecurityException ex) {
-            return false;
         }
     }
 
