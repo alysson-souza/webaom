@@ -24,6 +24,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
 import javax.swing.SwingUtilities;
 
 /**
@@ -105,11 +107,62 @@ public final class OsAppearanceMonitor {
         }
     }
 
-    // macOS: `defaults read -g AppleInterfaceStyle` returns "Dark" in dark mode,
-    // exits with error (status != 0) in light mode.
+    private static final MacOsAppearance MAC_OS_APPEARANCE =
+            new MacOsAppearance(OsAppearanceMonitor::runCommand, System::currentTimeMillis);
+
     static Appearance detectMacOs() {
-        String output = runCommand("defaults", "read", "-g", "AppleInterfaceStyle");
-        return parseMacOsOutput(output);
+        return MAC_OS_APPEARANCE.detect();
+    }
+
+    /**
+     * Reads the macOS appearance. {@code defaults read -g AppleInterfaceStyle} prints "Dark" in Dark mode and fails
+     * in Light mode, but with Appearance set to Auto the key stays absent even while the system is dark, so then
+     * AppKit is asked for the appearance in effect. That starts a process, so it is asked at most every
+     * {@link #APP_KIT_RECHECK_MILLIS}; Auto switches at sunrise and sunset, so a short delay goes unnoticed.
+     */
+    static final class MacOsAppearance {
+        static final long APP_KIT_RECHECK_MILLIS = 30_000;
+        private static final String EFFECTIVE_APPEARANCE_SCRIPT =
+                "ObjC.import(\"AppKit\"); $.NSApplication.sharedApplication.effectiveAppearance.name.js";
+
+        private final Function<String[], String> run;
+        private final LongSupplier clock;
+        private Appearance appKitAppearance = Appearance.UNKNOWN;
+        private long appKitAskedAt;
+        private boolean appKitAsked;
+
+        MacOsAppearance(Function<String[], String> run, LongSupplier clock) {
+            this.run = run;
+            this.clock = clock;
+        }
+
+        synchronized Appearance detect() {
+            if (parseMacOsOutput(run.apply(new String[] {"defaults", "read", "-g", "AppleInterfaceStyle"}))
+                    == Appearance.DARK) {
+                return Appearance.DARK;
+            }
+            String automatic =
+                    run.apply(new String[] {"defaults", "read", "-g", "AppleInterfaceStyleSwitchesAutomatically"});
+            if (automatic == null || !automatic.trim().equals("1")) {
+                // The key is absent in Light mode, so defaults failing above means light, not unknown.
+                return Appearance.LIGHT;
+            }
+            long now = clock.getAsLong();
+            if (!appKitAsked || now - appKitAskedAt >= APP_KIT_RECHECK_MILLIS) {
+                appKitAppearance = parseEffectiveAppearance(
+                        run.apply(new String[] {"osascript", "-l", "JavaScript", "-e", EFFECTIVE_APPEARANCE_SCRIPT}));
+                appKitAskedAt = now;
+                appKitAsked = true;
+            }
+            return appKitAppearance;
+        }
+
+        private static Appearance parseEffectiveAppearance(String output) {
+            if (output == null) {
+                return Appearance.UNKNOWN;
+            }
+            return output.trim().contains("Dark") ? Appearance.DARK : Appearance.LIGHT;
+        }
     }
 
     // Windows: `reg query` for AppsUseLightTheme; value 0x0 means dark mode.

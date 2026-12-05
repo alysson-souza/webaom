@@ -94,4 +94,73 @@ class OsAppearanceMonitorTest {
         String executableName = System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java";
         return Path.of(System.getProperty("java.home"), "bin", executableName).toString();
     }
+
+    @Test
+    void macOsInDarkModeIsDarkWithoutAskingAppKit() {
+        FakeMacOs macOs = new FakeMacOs("Dark\n", null, null);
+
+        assertEquals(OsAppearanceMonitor.Appearance.DARK, macOs.appearance.detect());
+        assertEquals(1, macOs.commands.size());
+    }
+
+    @Test
+    void macOsInLightModeIsLightNotUnknown() {
+        // defaults exits with an error when AppleInterfaceStyle is absent, as it is in Light mode.
+        FakeMacOs macOs = new FakeMacOs(null, null, null);
+
+        assertEquals(OsAppearanceMonitor.Appearance.LIGHT, macOs.appearance.detect());
+    }
+
+    @Test
+    void macOsInAutoModeAsksAppKitForTheAppearanceInEffect() {
+        assertEquals(
+                OsAppearanceMonitor.Appearance.DARK,
+                new FakeMacOs(null, "1\n", "NSAppearanceNameDarkAqua\n").appearance.detect());
+        assertEquals(
+                OsAppearanceMonitor.Appearance.LIGHT,
+                new FakeMacOs(null, "1\n", "NSAppearanceNameAqua\n").appearance.detect());
+        assertEquals(OsAppearanceMonitor.Appearance.UNKNOWN, new FakeMacOs(null, "1\n", null).appearance.detect());
+    }
+
+    @Test
+    void macOsInAutoModeAsksAppKitAtMostEveryThirtySeconds() {
+        FakeMacOs macOs = new FakeMacOs(null, "1\n", "NSAppearanceNameDarkAqua\n");
+        macOs.appearance.detect();
+        macOs.now += 29_000;
+        macOs.appearance.detect();
+        assertEquals(1, macOs.appKitQueries());
+
+        macOs.now += 1_000;
+        macOs.appearance.detect();
+
+        assertEquals(2, macOs.appKitQueries());
+    }
+
+    private static final class FakeMacOs {
+        private final java.util.List<String> commands = new java.util.ArrayList<>();
+        private long now = 1_000_000;
+        private final OsAppearanceMonitor.MacOsAppearance appearance;
+
+        FakeMacOs(String interfaceStyle, String switchesAutomatically, String effectiveAppearance) {
+            appearance = new OsAppearanceMonitor.MacOsAppearance(
+                    command -> {
+                        String joined = String.join(" ", command);
+                        commands.add(joined);
+                        if (joined.endsWith("AppleInterfaceStyle")) {
+                            return interfaceStyle;
+                        }
+                        if (joined.endsWith("AppleInterfaceStyleSwitchesAutomatically")) {
+                            return switchesAutomatically;
+                        }
+                        return joined.startsWith("osascript") ? effectiveAppearance : null;
+                    },
+                    () -> now);
+        }
+
+        long appKitQueries() {
+            return commands.stream()
+                    .filter(command -> command.startsWith("osascript"))
+                    .count();
+        }
+    }
 }
