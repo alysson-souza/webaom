@@ -60,6 +60,10 @@ public class AniDBConnection implements ActionListener {
     private boolean authenticated = false;
     /** AniDB banned this session or this client: any further packet may extend the ban. */
     private volatile boolean bannedByAniDB = false;
+    /** The {@link AniDBException} code and message of that ban, which every later request fails with. */
+    private volatile int banCode;
+
+    private volatile String banMessage;
     /** The last request ran out of retries without a reply, and nothing has been heard from AniDB since. */
     private volatile boolean aniDBSilent = false;
 
@@ -225,6 +229,7 @@ public class AniDBConnection implements ActionListener {
     }
 
     public synchronized int ping() throws IOException, AniDBException {
+        refuseAfterBan();
         generateTag();
         try {
             sendRaw("PING tag=" + currentTag, true);
@@ -238,8 +243,21 @@ public class AniDBConnection implements ActionListener {
     /** Remembers a ban, after which no further packet is sent on this session. */
     private void noteBan(AniDBException ex) {
         if (ex.is(AniDBException.USER_BANNED) || ex.is(AniDBException.CLIENT_BANNED)) {
+            banCode = ex.is(AniDBException.USER_BANNED) ? AniDBException.USER_BANNED : AniDBException.CLIENT_BANNED;
+            banMessage = ex.getMessage();
             bannedByAniDB = true;
             authenticated = false;
+        }
+    }
+
+    /**
+     * Fails, sending nothing, once AniDB has banned this connection: another packet may extend the ban, whichever
+     * request it is. A keep-alive ping can hear of the ban while no request is running, so a queued one must not
+     * go out after it.
+     */
+    private void refuseAfterBan() throws AniDBException {
+        if (bannedByAniDB) {
+            throw new AniDBException(banCode, banMessage);
         }
     }
 
@@ -498,6 +516,7 @@ public class AniDBConnection implements ActionListener {
 
     private AniDBConnectionResponse sendWithSession(String operation, String param, boolean wait)
             throws IOException, AniDBException {
+        refuseAfterBan();
         if (param != null) {
             if (session != null) {
                 param += "&s=" + session;

@@ -198,6 +198,22 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void noRequestIsSentOnceAKeepAlivePingWasAnsweredWithABan() throws Exception {
+        TestConnection connection = loggedInConnection();
+        connection.fail(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+        assertThrows(AniDBException.class, connection::ping);
+        int sent = connection.commands.size();
+
+        AniDBException refused = assertThrows(AniDBException.class, () -> connection.send("FILE", "fid=1", true));
+
+        assertTrue(refused.is(AniDBException.USER_BANNED), refused.getMessage());
+        assertTrue(refused.getMessage().contains("flooding"), refused.getMessage());
+        assertEquals(sent, connection.commands.size(), connection.commands.toString());
+        assertThrows(AniDBException.class, connection::ping);
+        assertEquals(sent, connection.commands.size(), connection.commands.toString());
+    }
+
+    @Test
     void logoutWaitsForTheRequestInFlightAndSendsNothingWhenItEndsInABan() throws Exception {
         TestConnection connection = loggedInConnection();
         CountDownLatch requestSent = new CountDownLatch(1);
