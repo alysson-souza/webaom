@@ -337,6 +337,16 @@ class SQLiteDatabaseManagerMigrationTest {
     }
 
     @Test
+    void tildeNamesAFolderCalledTildeAsTheDriverReadsIt() {
+        // The SQLite driver does not expand ~: every one of these opens ./~/webaom.db.
+        Path driverPath = Path.of("~", "webaom.db").toAbsolutePath().normalize();
+
+        assertEquals(driverPath, SQLiteDatabaseManager.databaseFile("jdbc:sqlite:~/webaom.db"));
+        assertEquals(driverPath, SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file:~/webaom.db"));
+        assertEquals(driverPath, SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file:%7E/webaom.db"));
+    }
+
+    @Test
     void fileUrlWithADriveLetterNamesAnAbsolutePathOutsideWindows() {
         org.junit.jupiter.api.Assumptions.assumeFalse(
                 java.io.File.separatorChar == '\\', "Windows reads C: as a drive");

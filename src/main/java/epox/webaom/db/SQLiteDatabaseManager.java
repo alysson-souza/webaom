@@ -202,9 +202,7 @@ public class SQLiteDatabaseManager extends DatabaseManager {
             }
         }
 
-        if (databasePath.startsWith("~/")) {
-            databasePath = System.getProperty("user.home") + databasePath.substring(1);
-        }
+        // No ~ expansion: the driver opens ~/webaom.db as a folder called ~ in the working directory.
         return databasePath;
     }
 
