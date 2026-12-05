@@ -287,6 +287,23 @@ class SQLiteDatabaseManagerMigrationTest {
     }
 
     @Test
+    void initializeWithoutMigrating_versionTableWithoutItsRow_failsInsteadOfReadingAsEmpty() throws Exception {
+        Path dbPath = tempDir.resolve("no-version.sqlite");
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("CREATE TABLE vtb (ver INTEGER NOT NULL)");
+            statement.executeUpdate("CREATE TABLE jtb (orig TEXT)");
+            statement.executeUpdate("INSERT INTO jtb VALUES ('/anime/episode.mkv')");
+        }
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertNotNull(manager.getSchemaFailureDetail());
+        assertTrue(manager.getSchemaFailureDetail().contains("schema version"), manager.getSchemaFailureDetail());
+    }
+
+    @Test
     void fileUrlWithAnEncodedSpaceNamesTheFileSQLiteOpens() throws Exception {
         Path dbPath = tempDir.resolve("test library.db");
         createFutureVersionDatabase(dbPath, 9);

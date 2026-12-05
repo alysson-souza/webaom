@@ -414,7 +414,12 @@ public abstract class DatabaseManager {
             read = statement.executeQuery("select ver from vtb");
         }
         try (ResultSet version = read) {
-            return version.next() ? version.getInt(1) : NO_SCHEMA;
+            if (!version.next()) {
+                // Every schema WebAOM creates records its version, so an empty table is damage, not an empty
+                // database: reading it as one would show no jobs, and creating a schema over it would fail.
+                throw new SQLException("The database records no schema version: table vtb is empty.");
+            }
+            return version.getInt(1);
         }
     }
 
