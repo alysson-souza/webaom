@@ -18,6 +18,7 @@ package epox.webaom.db;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,9 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * SQLite-specific database manager implementation.
@@ -177,24 +181,25 @@ public class SQLiteDatabaseManager extends DatabaseManager {
         return decoded.toString(StandardCharsets.UTF_8);
     }
 
+    /** The file an SQLite JDBC URL makes the driver open, read as the driver reads it, or null for none. */
     private static String databasePath(String jdbcUrl) {
-        if (jdbcUrl == null || !jdbcUrl.startsWith(SQLITE_JDBC_PREFIX)) {
+        if (jdbcUrl == null || !jdbcUrl.regionMatches(true, 0, SQLITE_JDBC_PREFIX, 0, SQLITE_JDBC_PREFIX.length())) {
             return null;
         }
 
-        String databasePath = jdbcUrl.substring(SQLITE_JDBC_PREFIX.length());
+        String databasePath = withoutDriverSettings(jdbcUrl.substring(SQLITE_JDBC_PREFIX.length()));
         if (databasePath.isEmpty() || databasePath.startsWith(":memory:") || databasePath.startsWith(":resource:")) {
             return null;
-        }
-
-        int queryIndex = databasePath.indexOf('?');
-        if (queryIndex >= 0) {
-            databasePath = databasePath.substring(0, queryIndex);
         }
 
         if (databasePath.startsWith("file:")) {
             if (databasePath.startsWith("file::memory:")) {
                 return null;
+            }
+            // SQLite reads the rest of a file: URI from '?' on as its query; a plain file name keeps its '?'.
+            int queryIndex = databasePath.indexOf('?');
+            if (queryIndex >= 0) {
+                databasePath = databasePath.substring(0, queryIndex);
             }
             databasePath = fileUriPath(databasePath.substring("file:".length()));
             if (databasePath == null) {
@@ -204,6 +209,54 @@ public class SQLiteDatabaseManager extends DatabaseManager {
 
         // No ~ expansion: the driver opens ~/webaom.db as a folder called ~ in the working directory.
         return databasePath;
+    }
+
+    /**
+     * Drops the {@code key=value} parameters after a {@code '?'} that the driver takes as its own settings, such
+     * as {@code journal_mode=WAL}, keeping any other parameter in the name as the driver does.
+     */
+    private static String withoutDriverSettings(String address) {
+        int queryIndex = address.indexOf('?');
+        if (queryIndex < 0) {
+            return address;
+        }
+        StringBuilder kept = new StringBuilder(address.substring(0, queryIndex));
+        int keptParameters = 0;
+        for (String parameter : address.substring(queryIndex + 1).split("&")) {
+            String trimmed = parameter.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            String key = trimmed.split("=")[0].trim().toLowerCase(Locale.ROOT);
+            if (DriverSettings.NAMES.contains(key)) {
+                continue;
+            }
+            kept.append(keptParameters++ == 0 ? '?' : '&').append(trimmed);
+        }
+        return kept.toString();
+    }
+
+    /**
+     * The setting names the SQLite driver reads from a URL: the names of its {@code SQLiteConfig.Pragma} values.
+     * The driver is a runtime dependency only, so they are read reflectively, once.
+     */
+    private static final class DriverSettings {
+        static final Set<String> NAMES = load();
+
+        private static Set<String> load() {
+            try {
+                Class<?> pragma = Class.forName("org.sqlite.SQLiteConfig$Pragma");
+                Method name = pragma.getMethod("getPragmaName");
+                Set<String> names = new HashSet<>();
+                for (Object value : pragma.getEnumConstants()) {
+                    names.add((String) name.invoke(value));
+                }
+                return Set.copyOf(names);
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException ex) {
+                // Without the driver no SQLite database opens, so which file it would have opened is moot.
+                return Set.of();
+            }
+        }
     }
 
     @Override

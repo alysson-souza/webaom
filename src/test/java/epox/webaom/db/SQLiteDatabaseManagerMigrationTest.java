@@ -30,6 +30,7 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -333,6 +334,30 @@ class SQLiteDatabaseManagerMigrationTest {
                 ResultSet version = statement.executeQuery("select ver from vtb")) {
             assertTrue(version.next());
             assertEquals(9, version.getInt(1));
+        }
+    }
+
+    @Test
+    void databaseFileIsTheFileTheDriverOpensForEachFormOfAddress() throws Exception {
+        String folder = tempDir.toAbsolutePath().toString();
+        for (String url : List.of(
+                "jdbc:sqlite:" + folder + "/question?.db",
+                "jdbc:sqlite:" + folder + "/setting.db?journal_mode=WAL",
+                "jdbc:sqlite:" + folder + "/unknown.db?colour=blue",
+                "jdbc:sqlite:" + folder + "/mixed.db?journal_mode=WAL&colour=blue",
+                "JDBC:SQLITE:" + folder + "/upper.db",
+                "jdbc:sqlite:file:" + folder + "/uri?.db",
+                "jdbc:sqlite:file:" + folder + "/uri-setting.db?mode=rwc")) {
+            Path opened;
+            try (Connection connection = DriverManager.getConnection(url);
+                    Statement statement = connection.createStatement();
+                    ResultSet databases = statement.executeQuery("PRAGMA database_list")) {
+                assertTrue(databases.next());
+                opened = Path.of(databases.getString(3)).toRealPath();
+            }
+
+            assertEquals(opened, SQLiteDatabaseManager.databaseFile(url).toRealPath(), url);
+            assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url), url);
         }
     }
 
