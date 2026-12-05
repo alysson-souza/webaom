@@ -486,7 +486,39 @@ class AniDBConnectionTest {
         }
     }
 
+    @Test
+    void detectedNatPingsAfterTheShortIntervalEvenWhenNoRequestFollowsTheLogin() throws Exception {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout((int) Duration.ofSeconds(5).toMillis());
+            AniDBConnection connection = new AniDBConnection(
+                    null, new AniDBConnectionSettings("127.0.0.1", server.getLocalPort(), 0, 2, 0, 1, true));
+            // Scaled down: 300 ms stands for the 3 NAT minutes, 30 seconds for the usual 30 minutes.
+            connection.setKeepAliveIntervals((int) Duration.ofSeconds(30).toMillis(), 300);
+            CountDownLatch keepAliveCheck = new CountDownLatch(1);
+            connection.setKeepAliveExecutor(ping -> keepAliveCheck.countDown());
+            connection.set("user", "password", null);
+            assertTrue(connection.connect());
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            Future<Long> received = executor.submit(() -> replyOnce(server, "200 abcde 192.0.2.1:4567 LOGIN ACCEPTED"));
+            try {
+                assertTrue(connection.login());
+                received.get(5, TimeUnit.SECONDS);
+
+                assertTrue(
+                        keepAliveCheck.await(5, TimeUnit.SECONDS),
+                        "the timer started by the AUTH reply must use the NAT interval");
+            } finally {
+                connection.disconnect();
+                executor.shutdownNow();
+            }
+        }
+    }
+
     private static long replyOnce(DatagramSocket server) throws IOException {
+        return replyOnce(server, "220 FILE\nok\n");
+    }
+
+    private static long replyOnce(DatagramSocket server, String reply) throws IOException {
         byte[] requestBuffer = new byte[4096];
         DatagramPacket request = new DatagramPacket(requestBuffer, requestBuffer.length);
         server.receive(request);
@@ -494,7 +526,7 @@ class AniDBConnectionTest {
         String command = new String(request.getData(), 0, request.getLength(), StandardCharsets.US_ASCII);
         int tagIndex = command.indexOf("tag=");
         String tag = command.substring(tagIndex + 4, tagIndex + 10);
-        send(server, request, (tag + " 220 FILE\nok\n").getBytes(StandardCharsets.UTF_8));
+        send(server, request, (tag + " " + reply).getBytes(StandardCharsets.UTF_8));
         return receivedAt;
     }
 

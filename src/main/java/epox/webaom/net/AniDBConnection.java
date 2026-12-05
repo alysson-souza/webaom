@@ -82,6 +82,8 @@ public class AniDBConnection implements ActionListener {
     private Executor keepAliveExecutor = AniDBConnection::startKeepAliveThread;
     private LongSupplier clock = System::currentTimeMillis;
     private int keepAliveInterval = KEEP_ALIVE_INTERVAL;
+    private int usualKeepAliveInterval = KEEP_ALIVE_INTERVAL;
+    private int natKeepAliveInterval = NAT_KEEP_ALIVE_INTERVAL;
 
     public AniDBConnection(Log log, AniDBConnectionSettings settings) {
         this.log = log;
@@ -133,14 +135,25 @@ public class AniDBConnection implements ActionListener {
         return keepAliveTimer.getInitialDelay();
     }
 
+    /** Shortens the usual and the NAT keep-alive intervals, for tests that watch the timer fire. */
+    void setKeepAliveIntervals(int usualMillis, int natMillis) {
+        usualKeepAliveInterval = usualMillis;
+        natKeepAliveInterval = natMillis;
+        setKeepAliveInterval(usualMillis);
+    }
+
     /**
      * Sets the idle time after which a keep-alive ping goes out. Both timer delays are set, because each request
-     * restarts the timer, which then waits its initial delay.
+     * restarts the timer, which then waits its initial delay. A timer already waiting, as it is once the AUTH reply
+     * that detects NAT has arrived, starts its wait again with the new delay.
      */
     private void setKeepAliveInterval(int intervalMillis) {
         keepAliveInterval = intervalMillis;
         keepAliveTimer.setInitialDelay(intervalMillis);
         keepAliveTimer.setDelay(intervalMillis);
+        if (keepAliveTimer.isRunning()) {
+            keepAliveTimer.restart();
+        }
     }
 
     private synchronized void keepAlive() {
@@ -316,10 +329,10 @@ public class AniDBConnection implements ActionListener {
         try {
             int port = Integer.parseInt(response.data.substring(1 + response.data.lastIndexOf(':')));
             if (port != settings.localPort) {
-                setKeepAliveInterval(NAT_KEEP_ALIVE_INTERVAL);
+                setKeepAliveInterval(natKeepAliveInterval);
                 debug("! Nat detected.");
             } else {
-                setKeepAliveInterval(KEEP_ALIVE_INTERVAL);
+                setKeepAliveInterval(usualKeepAliveInterval);
             }
         } catch (NumberFormatException ex) {
             LOGGER.warning("NAT detection failed: " + ex.getMessage());
