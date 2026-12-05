@@ -132,7 +132,8 @@ public final class AppContext {
         }
         // Left changed, the login would go into the file with whatever this WebAOM saves next.
         options.setString(Options.STR_USERNAME, read);
-        if (result == Options.SaveResult.CONFLICT && options.loadFromFileQuietly()) {
+        // Only the login is reloaded: the caller has already applied the other settings as it read them.
+        if (result == Options.SaveResult.CONFLICT && options.reloadString(Options.STR_USERNAME)) {
             String current = options.getString(Options.STR_USERNAME);
             if (current == null || current.isBlank()) {
                 userPass.clear();

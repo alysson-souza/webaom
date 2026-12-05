@@ -81,6 +81,38 @@ class AppContextTest {
         }
     }
 
+    @Test
+    void loginFromAConflictingLogoutLeavesOtherSettingsChangedThereToTheirNextSave() throws Exception {
+        Path config = tempDir.resolve("config");
+        Options stored = new Options(config);
+        stored.setBoolean(Options.BOOL_ADD_FILE, true);
+        stored.setString(Options.STR_USERNAME, epox.util.LegacyUserPassEncoding.encode("alice", "secret", null));
+        assertTrue(stored.saveToFileUnchecked());
+        Options options = new Options(config);
+        assertTrue(options.loadFromFileQuietly());
+        try {
+            AppContext.userPass.set(options.getString(Options.STR_USERNAME));
+            boolean shownInTheWindow = options.getBoolean(Options.BOOL_ADD_FILE);
+            Options otherProcess = new Options(config);
+            assertTrue(otherProcess.loadFromFileQuietly());
+            otherProcess.setString(Options.STR_USERNAME, "alice");
+            otherProcess.setBoolean(Options.BOOL_ADD_FILE, false);
+            assertTrue(otherProcess.saveToFileUnchecked());
+
+            AppContext.storeLegacyLoginAgain(options);
+            // The desktop app saves what its window shows, which it read before the conversion.
+            options.setBoolean(Options.BOOL_ADD_FILE, shownInTheWindow);
+            assertTrue(options.saveToFileUnchecked());
+
+            Options reloaded = new Options(config);
+            assertTrue(reloaded.loadFromFileQuietly());
+            assertFalse(reloaded.getBoolean(Options.BOOL_ADD_FILE));
+            assertNull(storedLogin(config).password);
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
     private static epox.util.UserPass storedLogin(Path config) {
         Options reloaded = new Options(config);
         assertTrue(reloaded.loadFromFileQuietly());

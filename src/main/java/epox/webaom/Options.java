@@ -283,6 +283,23 @@ public class Options {
         }
     }
 
+    /**
+     * Replaces one string value, and what this instance read for it, with the value the file holds now, so that
+     * the next save neither treats it as changed here nor reverts it. Every other value stays as it is, along with
+     * what was read for it. Returns false, changing nothing, when the file can't be read.
+     */
+    public boolean reloadString(int optionId) {
+        Options current = new Options(optionsFile, diagnostics);
+        if (!current.loadFromFileQuietly()) {
+            return false;
+        }
+        stringOptions[optionId] = current.stringOptions[optionId];
+        if (baseline != null) {
+            baseline.stringOptions[optionId] = current.stringOptions[optionId];
+        }
+        return true;
+    }
+
     /** What the file holds now, or this instance's values when there is nothing readable to merge into. */
     private Options readCurrent(Path savePath) {
         Options current = new Options(optionsFile, diagnostics);
