@@ -21,6 +21,7 @@ import epox.webaom.ui.actions.jobs.JobDeleteScope;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -497,7 +498,13 @@ public final class JobManager {
 
     public static void moveSiblingFiles(File sourceFile, File destinationFile) {
         File destParent = destinationFile.getParentFile();
+        Path renamedFile = destinationFile.toPath().toAbsolutePath().normalize();
         for (File sibling : siblingFiles(sourceFile)) {
+            if (sibling.toPath().toAbsolutePath().normalize().equals(renamedFile)) {
+                // Renamed within its folder to a name that starts with the old one, such as Show.1080p.mkv for
+                // Show.mkv: the file itself, already renamed, is not one of its companions.
+                continue;
+            }
             File destSibling =
                     new File(destParent, siblingDestinationName(sibling.getName(), sourceFile, destinationFile));
             if (destSibling.exists()) {

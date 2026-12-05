@@ -113,6 +113,23 @@ class JobManagerTest {
     }
 
     @Test
+    void jobManagerUpdatePath_renameThatKeepsTheNameAsPrefix_doesNotTakeTheRenamedFileAlongAsASibling()
+            throws IOException {
+        File source = Files.writeString(tempDir.resolve("Show.mkv"), "video").toFile();
+        Files.writeString(tempDir.resolve("Show.srt"), "subtitle");
+        File destination = tempDir.resolve("Show.1080p.mkv").toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+
+        boolean success = JobManager.updatePath(job, destination);
+
+        assertTrue(success);
+        assertEquals(destination.getAbsolutePath(), job.currentFile.getAbsolutePath());
+        assertEquals("video", Files.readString(tempDir.resolve("Show.1080p.mkv")));
+        assertFalse(Files.exists(tempDir.resolve("Show.1080p.1080p.mkv")));
+        assertEquals("subtitle", Files.readString(tempDir.resolve("Show.1080p.srt")));
+    }
+
+    @Test
     void deleteJobs_jobsScope_removesHiddenJobsFromQueuesAndDuplicateTracking() throws IOException {
         File source =
                 Files.writeString(tempDir.resolve("queue-job.mkv"), "video").toFile();
