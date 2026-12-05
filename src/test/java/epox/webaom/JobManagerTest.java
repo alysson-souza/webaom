@@ -146,6 +146,21 @@ class JobManagerTest {
     }
 
     @Test
+    void jobManagerUpdatePath_renameInAFolderReachedThroughASymlink_keepsTheSymlink() throws IOException {
+        Path realFolder = Files.createDirectory(tempDir.resolve("real"));
+        Path linkedFolder = Files.createSymbolicLink(tempDir.resolve("linked"), realFolder);
+        File source =
+                Files.writeString(linkedFolder.resolve("Show.mkv"), "video").toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+
+        assertTrue(JobManager.updatePath(
+                job, linkedFolder.resolve("Show S01E01.mkv").toFile()));
+
+        assertTrue(Files.isSymbolicLink(linkedFolder));
+        assertEquals("video", Files.readString(linkedFolder.resolve("Show S01E01.mkv")));
+    }
+
+    @Test
     void deleteJobs_jobsScope_removesHiddenJobsFromQueuesAndDuplicateTracking() throws IOException {
         File source =
                 Files.writeString(tempDir.resolve("queue-job.mkv"), "video").toFile();

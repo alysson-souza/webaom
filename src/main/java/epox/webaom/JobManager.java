@@ -455,7 +455,7 @@ public final class JobManager {
             if (sourcePath.charAt(0) == destPath.charAt(0)) {
                 if (job.currentFile.renameTo(destinationFile)) {
                     moveSiblingFiles(job.currentFile, destinationFile);
-                    AppContext.deleteFile(job.currentFile.getParentFile(), cleanupMessage);
+                    AppContext.deleteEmptyFolder(job.currentFile.getParentFile(), cleanupMessage);
                     JobManager.setJobFile(job, destinationFile);
                     AppContext.gui.println("Renamed " + sourceDisplayName + " to " + destDisplayName);
                     return true;
@@ -471,7 +471,7 @@ public final class JobManager {
         // TRY TO MOVE: *NIX
         if (job.currentFile.renameTo(destinationFile)) { // linux can't rename over partitions
             moveSiblingFiles(job.currentFile, destinationFile);
-            AppContext.deleteFile(job.currentFile.getParentFile(), cleanupMessage);
+            AppContext.deleteEmptyFolder(job.currentFile.getParentFile(), cleanupMessage);
             JobManager.setJobFile(job, destinationFile);
             AppContext.gui.println("Renamed " + sourceDisplayName + " to " + destDisplayName);
             return true;

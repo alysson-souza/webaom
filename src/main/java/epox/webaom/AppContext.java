@@ -36,6 +36,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Properties;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -478,7 +479,18 @@ public final class AppContext {
 
     public static void deleteFileAndFolder(File f, String s) {
         deleteFile(f, s);
-        deleteFile(f.getParentFile(), s);
+        deleteEmptyFolder(f.getParentFile(), s);
+    }
+
+    /**
+     * Deletes a folder left empty. A symlink to a folder is kept: deleting it would remove the link however many
+     * files the folder it points to holds.
+     */
+    public static void deleteEmptyFolder(File folder, String s) {
+        if (folder == null || Files.isSymbolicLink(folder.toPath()) || !folder.isDirectory()) {
+            return;
+        }
+        deleteFile(folder, s);
     }
 
     public static void deleteFile(File f, String s) {
