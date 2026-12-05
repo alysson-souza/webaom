@@ -102,8 +102,8 @@ class CliLoginTest {
                 List.of(
                         "AniDB username: ",
                         "AniDB password (hidden): ",
-                        "AniDB UDP API key (optional, enables an encrypted session; set it on your AniDB profile "
-                                + "page; Enter to skip): "),
+                        "AniDB UDP API key (optional: encrypts the connection and must match the UDP API Key in "
+                                + "your AniDB profile settings; Enter to skip): "),
                 prompts);
         assertTrue(out.toString().contains("Authenticated as alex. Credentials saved."), out.toString());
         verify(client).set("alex", "secret", null);

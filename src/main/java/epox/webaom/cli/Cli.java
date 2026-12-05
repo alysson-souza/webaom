@@ -1732,8 +1732,10 @@ public final class Cli implements Callable<Integer> {
         @Option(
                 names = "--api-key-file",
                 paramLabel = "FILE",
-                description = "Read the UDP API key from the first line of FILE; - reads standard input. Without it, "
-                        + "--password-file stores no key.")
+                description = "Read the UDP API key from the first line of FILE; - reads standard input. It is the UDP"
+                    + " API Key set in your AniDB profile settings: with it AniDB encrypts the connection, so it must"
+                    + " match the key set there. Without it, --password-file stores no key and the connection is not"
+                    + " encrypted.")
         private String apiKeyFile;
 
         @Option(
@@ -1812,8 +1814,8 @@ public final class Cli implements Callable<Integer> {
                 }
                 String password = input.readSecret("AniDB password (hidden): ");
                 String apiKey = apiKeyFile == null
-                        ? input.readSecret("AniDB UDP API key (optional, enables an encrypted session; set it on your "
-                                + "AniDB profile page; Enter to skip): ")
+                        ? input.readSecret("AniDB UDP API key (optional: encrypts the connection and must match the "
+                                + "UDP API Key in your AniDB profile settings; Enter to skip): ")
                         : firstLine(root.readInput(apiKeyFile));
                 return requireComplete(name, password, apiKey);
             }

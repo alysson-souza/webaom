@@ -621,7 +621,7 @@ This also turns on "store password" in the desktop app.
 The password is obscured, not securely encrypted: anyone who can read that file as you can recover it.
 AniDB username [alex]:
 AniDB password (hidden):
-AniDB UDP API key (optional, enables an encrypted session; set it on your AniDB profile page; Enter to skip):
+AniDB UDP API key (optional: encrypts the connection and must match the UDP API Key in your AniDB profile settings; Enter to skip):
 Authenticated as alex. Credentials saved.
 ```
 
