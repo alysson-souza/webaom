@@ -499,7 +499,8 @@ public final class JobManager {
     public static void moveSiblingFiles(File sourceFile, File destinationFile) {
         File destParent = destinationFile.getParentFile();
         for (File sibling : siblingFiles(sourceFile)) {
-            if (isSameFile(sibling, destinationFile)) {
+            if (sibling.getName().equals(destinationFile.getName())
+                    && isSameFile(sibling.getParentFile(), destinationFile.getParentFile())) {
                 // Renamed within its folder to a name that starts with the old one, such as Show.1080p.mkv for
                 // Show.mkv: the file itself, already renamed, is not one of its companions.
                 continue;
@@ -518,7 +519,10 @@ public final class JobManager {
         }
     }
 
-    /** Whether both name the same file, through symlinks or a case-insensitive file system included. */
+    /**
+     * Whether both name the same folder, through symlinks included. Compared this way rather than file to file, a
+     * companion hard-linked to the renamed file, under its own name, still counts as a companion.
+     */
     private static boolean isSameFile(File first, File second) {
         try {
             return Files.isSameFile(first.toPath(), second.toPath());

@@ -161,6 +161,18 @@ class JobManagerTest {
     }
 
     @Test
+    void jobManagerUpdatePath_companionHardLinkedToTheVideo_isRenamedWithIt() throws IOException {
+        File source = Files.writeString(tempDir.resolve("Show.mkv"), "video").toFile();
+        Files.createLink(tempDir.resolve("Show.alternate.mkv"), source.toPath());
+        Job job = new Job(source, Job.HASHWAIT);
+
+        assertTrue(JobManager.updatePath(job, tempDir.resolve("Show S01E01.mkv").toFile()));
+
+        assertTrue(Files.exists(tempDir.resolve("Show S01E01.alternate.mkv")));
+        assertFalse(Files.exists(tempDir.resolve("Show.alternate.mkv")));
+    }
+
+    @Test
     void deleteJobs_jobsScope_removesHiddenJobsFromQueuesAndDuplicateTracking() throws IOException {
         File source =
                 Files.writeString(tempDir.resolve("queue-job.mkv"), "video").toFile();
