@@ -130,6 +130,22 @@ class JobManagerTest {
     }
 
     @Test
+    void jobManagerUpdatePath_renameWithinAFolderReachedThroughASymlink_doesNotRenameTheFileTwice() throws IOException {
+        Path realFolder = Files.createDirectory(tempDir.resolve("real"));
+        Path linkedFolder = Files.createSymbolicLink(tempDir.resolve("linked"), realFolder);
+        File source =
+                Files.writeString(linkedFolder.resolve("Show.mkv"), "video").toFile();
+        File destination = realFolder.resolve("Show.1080p.mkv").toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+
+        boolean success = JobManager.updatePath(job, destination);
+
+        assertTrue(success);
+        assertEquals("video", Files.readString(realFolder.resolve("Show.1080p.mkv")));
+        assertFalse(Files.exists(realFolder.resolve("Show.1080p.1080p.mkv")));
+    }
+
+    @Test
     void deleteJobs_jobsScope_removesHiddenJobsFromQueuesAndDuplicateTracking() throws IOException {
         File source =
                 Files.writeString(tempDir.resolve("queue-job.mkv"), "video").toFile();

@@ -21,7 +21,7 @@ import epox.webaom.ui.actions.jobs.JobDeleteScope;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Path;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -498,9 +498,8 @@ public final class JobManager {
 
     public static void moveSiblingFiles(File sourceFile, File destinationFile) {
         File destParent = destinationFile.getParentFile();
-        Path renamedFile = destinationFile.toPath().toAbsolutePath().normalize();
         for (File sibling : siblingFiles(sourceFile)) {
-            if (sibling.toPath().toAbsolutePath().normalize().equals(renamedFile)) {
+            if (isSameFile(sibling, destinationFile)) {
                 // Renamed within its folder to a name that starts with the old one, such as Show.1080p.mkv for
                 // Show.mkv: the file itself, already renamed, is not one of its companions.
                 continue;
@@ -516,6 +515,15 @@ public final class JobManager {
             } else {
                 AppContext.gui.println("Renamed sibling: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             }
+        }
+    }
+
+    /** Whether both name the same file, through symlinks or a case-insensitive file system included. */
+    private static boolean isSameFile(File first, File second) {
+        try {
+            return Files.isSameFile(first.toPath(), second.toPath());
+        } catch (IOException | SecurityException ex) {
+            return false;
         }
     }
 
