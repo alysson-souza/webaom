@@ -490,9 +490,6 @@ public class AniDBConnection implements ActionListener {
                 }
                 aniDBSilent = false;
                 return response;
-            } catch (AniDBException ex) {
-                noteBan(ex);
-                throw ex;
             } catch (SocketTimeoutException ex) {
                 if (shutdown) {
                     throw new AniDBException(AniDBException.CLIENT_SYSTEM, ex.getMessage());
@@ -531,7 +528,13 @@ public class AniDBConnection implements ActionListener {
         } else {
             param = "tag=" + currentTag;
         }
-        return sendRaw(operation + " " + param, wait);
+        try {
+            return sendRaw(operation + " " + param, wait);
+        } catch (AniDBException ex) {
+            // Every request but PING passes here, ENCRYPT and AUTH included, so each notes a ban it is answered with.
+            noteBan(ex);
+            throw ex;
+        }
     }
 
     /** Package-visible transport boundary for deterministic protocol testing. */

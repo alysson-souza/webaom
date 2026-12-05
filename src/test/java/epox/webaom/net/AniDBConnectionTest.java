@@ -198,6 +198,20 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void noRequestIsSentOnceEncryptionSetupWasAnsweredWithABan() throws Exception {
+        TestConnection connection = connection(settings(false));
+        connection.set("user", "password", "api-key");
+        connection.fail(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+        assertThrows(AniDBException.class, connection::encrypt);
+        int sent = connection.commands.size();
+
+        AniDBException refused = assertThrows(AniDBException.class, connection::ping);
+
+        assertTrue(refused.is(AniDBException.USER_BANNED), refused.getMessage());
+        assertEquals(sent, connection.commands.size(), connection.commands.toString());
+    }
+
+    @Test
     void noRequestIsSentOnceAKeepAlivePingWasAnsweredWithABan() throws Exception {
         TestConnection connection = loggedInConnection();
         connection.fail(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
