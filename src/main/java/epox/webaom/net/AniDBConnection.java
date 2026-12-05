@@ -287,6 +287,9 @@ public class AniDBConnection implements ActionListener {
             case AniDBConnectionResponse.LOGIN_FAILED:
                 error("Login Failed");
                 return retryLoginIfAllowed();
+            case AniDBConnectionResponse.INTERNAL_SERVER_ERROR:
+                // AniDB failed, not the login: report it as the server error it is, so it can be tried again later.
+                throw new AniDBException(AniDBException.ANIDB_SERVER_ERROR, response.code + " " + response.message);
             default:
                 error(response.message);
         }

@@ -218,6 +218,19 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void serverErrorInReplyToLoginIsReportedAsAServerErrorNotAsRejectedCredentials() throws Exception {
+        TestConnection connection = connection(settings(false));
+        connection.set("user", "password", null);
+        connection.setLoginPromptEnabled(false);
+        connection.respond(response("600 INTERNAL SERVER ERROR"));
+
+        AniDBException exception = assertThrows(AniDBException.class, connection::login);
+
+        assertTrue(exception.is(AniDBException.ANIDB_SERVER_ERROR), exception.getMessage());
+        assertFalse(connection.isLoggedIn());
+    }
+
+    @Test
     void rejectedLoginHonorsTheDisabledPromptBoundary() throws Exception {
         TestConnection connection = connection(settings(false));
         connection.set("user", "wrong", null);
