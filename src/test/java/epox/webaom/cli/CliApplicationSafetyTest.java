@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import epox.webaom.AppContext;
 import epox.webaom.Job;
 import epox.webaom.JobCounter;
+import epox.webaom.JobList;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -226,7 +227,9 @@ class CliApplicationSafetyTest {
     void movedJobRecalculatesItsDirectoryBeforePersistence() {
         Path source = temporaryDirectory.resolve("source.mkv");
         Path target = temporaryDirectory.resolve("library").resolve("target.mkv");
+        JobList previousJobs = AppContext.jobs;
         JobCounter previousCounter = AppContext.jobCounter;
+        AppContext.jobs = new JobList();
         AppContext.jobCounter = new JobCounter();
         try {
             Job job = new Job(source.toFile(), Job.FINISHED);
@@ -240,6 +243,7 @@ class CliApplicationSafetyTest {
             assertEquals(-1, job.directoryId);
             assertEquals(Job.FINISHED, job.getStatus());
         } finally {
+            AppContext.jobs = previousJobs;
             AppContext.jobCounter = previousCounter;
         }
     }
