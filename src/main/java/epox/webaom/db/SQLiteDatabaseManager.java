@@ -16,6 +16,8 @@
 
 package epox.webaom.db;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -104,7 +106,8 @@ public class SQLiteDatabaseManager extends DatabaseManager {
             return false;
         }
         try {
-            return !Files.exists(Paths.get(databasePath));
+            // Only a file known to be absent: one in a folder that can't be searched may still exist.
+            return Files.notExists(Paths.get(databasePath));
         } catch (Exception ex) {
             return false;
         }
@@ -119,6 +122,36 @@ public class SQLiteDatabaseManager extends DatabaseManager {
                     : Paths.get(databasePath).toAbsolutePath().normalize();
         } catch (Exception ex) {
             return null;
+        }
+    }
+
+    /**
+     * The path in the rest of an SQLite {@code file:} URI, as SQLite reads it: after an empty or {@code localhost}
+     * authority, before any fragment, with {@code %XX} escapes decoded and a Windows drive letter's leading slash
+     * dropped.
+     */
+    private static String fileUriPath(String uriRest) {
+        String path = uriRest;
+        int fragmentIndex = path.indexOf('#');
+        if (fragmentIndex >= 0) {
+            path = path.substring(0, fragmentIndex);
+        }
+        if (path.startsWith("//")) {
+            int pathStart = path.indexOf('/', 2);
+            path = pathStart < 0 ? "" : path.substring(pathStart);
+        }
+        if (path.length() >= 3
+                && path.charAt(0) == '/'
+                && Character.isLetter(path.charAt(1))
+                && path.charAt(2) == ':') {
+            // file:///C:/webaom.db names C:/webaom.db on Windows.
+            path = path.substring(1);
+        }
+        try {
+            // SQLite leaves '+' as it is, unlike form decoding.
+            return URLDecoder.decode(path.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException malformed) {
+            return path;
         }
     }
 
@@ -141,7 +174,7 @@ public class SQLiteDatabaseManager extends DatabaseManager {
             if (databasePath.startsWith("file::memory:")) {
                 return null;
             }
-            databasePath = databasePath.substring("file:".length());
+            databasePath = fileUriPath(databasePath.substring("file:".length()));
         }
 
         if (databasePath.startsWith("~/")) {

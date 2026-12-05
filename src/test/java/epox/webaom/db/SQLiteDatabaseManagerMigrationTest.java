@@ -286,6 +286,39 @@ class SQLiteDatabaseManagerMigrationTest {
         }
     }
 
+    @Test
+    void fileUrlWithAnEncodedSpaceNamesTheFileSQLiteOpens() throws Exception {
+        Path dbPath = tempDir.resolve("test library.db");
+        createFutureVersionDatabase(dbPath, 9);
+        String url = "jdbc:sqlite:" + dbPath.toUri().toString().replace("file:/", "file:///");
+        assertTrue(url.contains("%20"), url);
+
+        assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
+        assertEquals(dbPath.toAbsolutePath().normalize(), SQLiteDatabaseManager.databaseFile(url));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                ResultSet version = statement.executeQuery("select ver from vtb")) {
+            assertTrue(version.next());
+            assertEquals(9, version.getInt(1));
+        }
+    }
+
+    @Test
+    void databaseInAFolderThatCannotBeSearchedIsNotTakenForMissing() throws Exception {
+        Path folder = Files.createDirectory(tempDir.resolve("locked"));
+        Path dbPath = folder.resolve("webaom.db");
+        createFutureVersionDatabase(dbPath, 9);
+        try {
+            Files.setPosixFilePermissions(folder, java.util.Set.of());
+            org.junit.jupiter.api.Assumptions.assumeFalse(
+                    Files.isReadable(dbPath), "running as a user who can read any folder");
+
+            assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile("jdbc:sqlite:" + dbPath));
+        } finally {
+            Files.setPosixFilePermissions(folder, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
     private void createLegacyV6Database(Path dbPath) throws Exception {
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                 Statement statement = connection.createStatement()) {
