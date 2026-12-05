@@ -101,10 +101,14 @@ public class Options {
     private static final String LITERAL_STRING_ESCAPE = "\3";
     /**
      * Follows the last string value in a file whose values use {@link #LITERAL_STRING_ESCAPE}. Earlier versions
-     * wrote every value as it was and read only as many values as they know, so they skip it. No escaped value
-     * is the escape alone.
+     * wrote every value as it was and read only as many values as they know, so they skip it.
      */
     private static final String ESCAPED_STRINGS_MARKER = LITERAL_STRING_ESCAPE;
+    /**
+     * The most string values a version without {@link #ESCAPED_STRINGS_MARKER} wrote (2.6.0 wrote 21), so a token
+     * past them can only be the marker, even when the last of them is the escape character alone.
+     */
+    private static final int STRING_VALUES_WITHOUT_MARKER = 21;
 
     /** Serializes saves within this JVM; the lock file serializes them between processes. */
     private static final Object SAVE_MONITOR = new Object();
@@ -511,7 +515,8 @@ public class Options {
         while (tokenizer.hasMoreTokens()) {
             tokens.add(tokenizer.nextToken());
         }
-        boolean escaped = !tokens.isEmpty() && tokens.getLast().equals(ESCAPED_STRINGS_MARKER);
+        boolean escaped =
+                tokens.size() > STRING_VALUES_WITHOUT_MARKER && tokens.getLast().equals(ESCAPED_STRINGS_MARKER);
         if (escaped) {
             tokens.removeLast();
         }
@@ -521,15 +526,25 @@ public class Options {
     }
 
     // The tokenizer skips empty tokens, so an empty value is written as "null", as every earlier version did. A
-    // value that is itself "null", or starts with the escape, is written behind the escape to keep it apart.
+    // value that is itself "null", or that would read back as an escaped one, is written behind the escape to keep
+    // it apart. Every other value is written as it is, so earlier versions, which know no escape, read it the same.
     private static String encodeString(String value) {
         if (value == null || value.isEmpty()) {
             return EMPTY_STRING_TOKEN;
         }
-        if (value.equals(EMPTY_STRING_TOKEN) || value.startsWith(LITERAL_STRING_ESCAPE)) {
+        if (value.equals(EMPTY_STRING_TOKEN) || readsAsEscaped(value)) {
             return LITERAL_STRING_ESCAPE + value;
         }
         return value;
+    }
+
+    /** Whether a token is an escaped value: the escape, then "null" or another escape. */
+    private static boolean readsAsEscaped(String token) {
+        if (!token.startsWith(LITERAL_STRING_ESCAPE)) {
+            return false;
+        }
+        String rest = token.substring(LITERAL_STRING_ESCAPE.length());
+        return rest.equals(EMPTY_STRING_TOKEN) || rest.startsWith(LITERAL_STRING_ESCAPE);
     }
 
     /** Reads a value as {@link #encodeString} wrote it, or, unless {@code escaped}, as earlier versions did. */
@@ -537,7 +552,7 @@ public class Options {
         if (token == null || token.equals(EMPTY_STRING_TOKEN)) {
             return "";
         }
-        if (escaped && token.startsWith(LITERAL_STRING_ESCAPE)) {
+        if (escaped && readsAsEscaped(token)) {
             return token.substring(LITERAL_STRING_ESCAPE.length());
         }
         return token;

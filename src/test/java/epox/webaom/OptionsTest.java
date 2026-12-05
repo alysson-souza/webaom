@@ -175,6 +175,46 @@ class OptionsTest {
     }
 
     @Test
+    void decode_configWrittenByEarlierVersions_keepsALastValueThatIsTheEscapeAlone() {
+        Options original = new Options();
+        original.setString(Options.STR_STORAGE, "shelf");
+        original.setString(Options.STR_THEME_DARK, "mocha");
+        String earlierFormat = legacyEncoding(original)
+                .replace(
+                        Options.SECTION_SEPARATOR + "shelf" + Options.SECTION_SEPARATOR,
+                        Options.SECTION_SEPARATOR + "\u0003shelf" + Options.SECTION_SEPARATOR)
+                .replace(
+                        Options.SECTION_SEPARATOR + "mocha" + Options.SECTION_SEPARATOR,
+                        Options.SECTION_SEPARATOR + "\u0003" + Options.SECTION_SEPARATOR);
+
+        Options decoded = new Options();
+        assertTrue(decoded.decodeAllOptions(earlierFormat));
+
+        assertEquals("\u0003shelf", decoded.getString(Options.STR_STORAGE));
+        assertEquals("\u0003", decoded.getString(Options.STR_THEME_DARK));
+    }
+
+    @Test
+    void encode_escapesOnlyValuesThatWouldReadBackDifferently() {
+        Options original = new Options();
+        original.setString(Options.STR_STORAGE, "\u0003shelf");
+        original.setString(Options.STR_OTHER_INFO, "null");
+        original.setString(Options.STR_SOURCE_FOLDER, "\u0003null");
+        original.setString(Options.STR_LOG_HEADER, "\u0003\u0003x");
+
+        String[] tokens = original.encodeAllOptions().split(Options.SECTION_SEPARATOR);
+        Options decoded = new Options();
+        assertTrue(decoded.decodeAllOptions(original.encodeAllOptions()));
+
+        // Written as it is, a value reads the same in 2.6.0, which knows no escape.
+        assertEquals("\u0003shelf", tokens[3 + Options.STR_STORAGE]);
+        assertEquals("\u0003shelf", decoded.getString(Options.STR_STORAGE));
+        assertEquals("null", decoded.getString(Options.STR_OTHER_INFO));
+        assertEquals("\u0003null", decoded.getString(Options.STR_SOURCE_FOLDER));
+        assertEquals("\u0003\u0003x", decoded.getString(Options.STR_LOG_HEADER));
+    }
+
+    @Test
     void encode_endsWithValuesEarlierVersionsRead() {
         Options original = new Options();
         original.setString(Options.STR_THEME_DARK, "catppuccin_mocha");
