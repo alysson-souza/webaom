@@ -601,6 +601,33 @@ class AniDBConnectionTest {
         }
     }
 
+    @Test
+    void firstReplyThatTheApiKeyCannotDecryptPointsAtTheApiKey() throws Exception {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout((int) Duration.ofSeconds(5).toMillis());
+            AniDBConnection connection = new AniDBConnection(null, socketSettings(0, server.getLocalPort()));
+            connection.set("user", "password", "old-api-key");
+            assertTrue(connection.connect());
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            try {
+                Future<Long> salt = executor.submit(() -> replyOnce(server, "209 salt ENCRYPTION ENABLED"));
+                assertTrue(connection.encrypt() >= 0);
+                salt.get(5, TimeUnit.SECONDS);
+                // AniDB encrypts with the key it holds; any reply the old key cannot decrypt fails the same way.
+                Future<Long> pong = executor.submit(() -> replyOnce(server, "300 PONG"));
+
+                AniDBException exception = assertThrows(AniDBException.class, connection::ping);
+                pong.get(5, TimeUnit.SECONDS);
+
+                assertTrue(exception.is(AniDBException.ENCRYPTION));
+                assertTrue(exception.getMessage().contains("API key"), exception.getMessage());
+            } finally {
+                connection.disconnect();
+                executor.shutdownNow();
+            }
+        }
+    }
+
     private static long replyOnce(DatagramSocket server) throws IOException {
         return replyOnce(server, "220 FILE\nok\n");
     }

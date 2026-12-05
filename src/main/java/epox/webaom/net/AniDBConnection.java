@@ -78,6 +78,9 @@ public class AniDBConnection implements ActionListener {
     private int remainingAuthAttempts = 3;
     private String lastError = "Not Initialized.";
     private SecretKeySpec encryptionKey = null;
+    /** No reply has been decrypted since {@link #encrypt()} set {@link #encryptionKey}. */
+    private boolean firstEncryptedReply = false;
+
     private Cipher cipher;
     private DatagramSocket socket;
     private InetAddress serverAddress;
@@ -279,6 +282,7 @@ public class AniDBConnection implements ActionListener {
                 byte[] keyBytes = digest.digest();
                 encryptionKey = new SecretKeySpec(keyBytes, "AES");
                 cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
+                firstEncryptedReply = true;
                 return (int) timeUsed;
             } catch (Exception ex) {
                 LOGGER.warning("Encryption setup failed: " + ex.getMessage());
@@ -678,8 +682,18 @@ public class AniDBConnection implements ActionListener {
                 debug("! Decryption failed: " + ex.getMessage());
                 encryptionKey = null;
                 cipher = null;
+                if (firstEncryptedReply) {
+                    // AniDB encrypts with the API key set in the user's profile, so the very first reply failing
+                    // means WebAOM's key is another one, such as the key before a change on AniDB.
+                    throw new AniDBException(
+                            AniDBException.ENCRYPTION,
+                            "AniDB's reply could not be decrypted with the saved API key. It probably differs from the"
+                                    + " API key in your AniDB profile: save the current one, or remove it to log in"
+                                    + " without encryption.");
+                }
                 throw new AniDBException(AniDBException.ENCRYPTION);
             }
+            firstEncryptedReply = false;
         }
         if (length > 1 && buffer[0] == 0 && buffer[1] == 0) {
             try {

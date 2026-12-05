@@ -233,6 +233,19 @@ class CliApplicationNetworkTest {
     }
 
     @Test
+    void loginReplyThatTheApiKeyCannotDecryptNeedsTheUserToAct() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        when(client.connect()).thenReturn(true);
+        when(client.login())
+                .thenThrow(new AniDBException(
+                        AniDBException.ENCRYPTION, "AniDB's reply could not be decrypted with the saved API key."));
+
+        CliException exception = assertThrows(CliException.class, application(client)::connection);
+
+        assertEquals(4, exception.exitCode());
+    }
+
+    @Test
     void missingCredentialsNeedTheUserToAct() {
         AppContext.userPass.username = null;
         AppContext.userPass.password = null;
