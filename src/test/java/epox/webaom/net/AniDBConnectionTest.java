@@ -173,6 +173,51 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void logoutSendsNothingOnceAniDBHasBannedTheSession() throws Exception {
+        TestConnection connection = loggedInConnection();
+        connection.fail(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+        assertThrows(AniDBException.class, () -> connection.send("MYLISTADD", "fid=1", true));
+        int sent = connection.commands.size();
+
+        assertTrue(connection.logout());
+
+        assertEquals(sent, connection.commands.size(), connection.commands.toString());
+        assertFalse(connection.isLoggedIn());
+    }
+
+    @Test
+    void logoutSendsNothingOnceAniDBHasStoppedReplying() throws Exception {
+        TestConnection connection = loggedInConnection();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            connection.fail(new SocketTimeoutException("timeout"));
+        }
+        AniDBException unreachable =
+                assertThrows(AniDBException.class, () -> connection.send("MYLISTADD", "fid=1", true));
+        assertTrue(unreachable.is(AniDBException.ANIDB_UNREACHABLE));
+        int sent = connection.commands.size();
+
+        assertTrue(connection.logout());
+
+        assertEquals(sent, connection.commands.size(), connection.commands.toString());
+    }
+
+    @Test
+    void logoutIsSentAgainOnceAniDBRepliesAfterAnEarlierSilence() throws Exception {
+        TestConnection connection = loggedInConnection();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            connection.fail(new SocketTimeoutException("timeout"));
+        }
+        assertThrows(AniDBException.class, () -> connection.send("MYLISTADD", "fid=1", true));
+        connection.respond(response("300 PONG"));
+        connection.send("PING", null, true);
+        connection.respond(response("203 LOGGED OUT"));
+
+        assertTrue(connection.logout());
+
+        assertTrue(connection.commands.getLast().startsWith("LOGOUT"), connection.commands.toString());
+    }
+
+    @Test
     void rejectedLoginHonorsTheDisabledPromptBoundary() throws Exception {
         TestConnection connection = connection(settings(false));
         connection.set("user", "wrong", null);

@@ -58,6 +58,11 @@ public class AniDBConnection implements ActionListener {
     private final AniDBConnectionSettings settings;
     private final Log log;
     private boolean authenticated = false;
+    /** AniDB banned this session or this client: any further packet may extend the ban. */
+    private volatile boolean bannedByAniDB = false;
+    /** The last request ran out of retries without a reply, and nothing has been heard from AniDB since. */
+    private volatile boolean aniDBSilent = false;
+
     private boolean loginPromptEnabled = true;
     protected String session = null;
     protected String currentTag = null;
@@ -297,6 +302,7 @@ public class AniDBConnection implements ActionListener {
             session = response.data;
         }
         authenticated = true;
+        bannedByAniDB = false;
         remainingAuthAttempts = 2;
     }
 
@@ -335,6 +341,12 @@ public class AniDBConnection implements ActionListener {
                     // don't care
                 }
             }
+            return true;
+        }
+        if (bannedByAniDB || aniDBSilent) {
+            // A ban ends the session on AniDB's side, and another packet may extend it; to a server that stopped
+            // replying, LOGOUT would only sit through its own retries. AniDB drops the session after 35 idle minutes.
+            authenticated = false;
             return true;
         }
         AniDBConnectionResponse response = send("LOGOUT", null, true);
@@ -420,9 +432,16 @@ public class AniDBConnection implements ActionListener {
                         && (response.code == AniDBConnectionResponse.LOGIN_FIRST
                                 || response.code == AniDBConnectionResponse.INVALID_SESSION)) {
                     login();
-                    return sendWithSession(operation, param, wait);
+                    response = sendWithSession(operation, param, wait);
                 }
+                aniDBSilent = false;
                 return response;
+            } catch (AniDBException ex) {
+                if (ex.is(AniDBException.USER_BANNED) || ex.is(AniDBException.CLIENT_BANNED)) {
+                    bannedByAniDB = true;
+                    authenticated = false;
+                }
+                throw ex;
             } catch (SocketTimeoutException ex) {
                 if (shutdown) {
                     throw new AniDBException(AniDBException.CLIENT_SYSTEM, ex.getMessage());
@@ -441,6 +460,7 @@ public class AniDBConnection implements ActionListener {
         if (shutdown) {
             throw new AniDBException(AniDBException.CLIENT_SYSTEM, "Connection shutdown");
         }
+        aniDBSilent = true;
         throw new AniDBException(AniDBException.ANIDB_UNREACHABLE, getLastError());
     }
 
