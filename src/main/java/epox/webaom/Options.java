@@ -28,6 +28,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.StringTokenizer;
 
 public class Options {
@@ -97,6 +99,12 @@ public class Options {
     private static final String EMPTY_STRING_TOKEN = "null";
     /** Marks a string value that would otherwise read as {@link #EMPTY_STRING_TOKEN} (ASCII ETX). */
     private static final String LITERAL_STRING_ESCAPE = "\3";
+    /**
+     * Follows the last string value in a file whose values use {@link #LITERAL_STRING_ESCAPE}. Earlier versions
+     * wrote every value as it was and read only as many values as they know, so they skip it. No escaped value
+     * is the escape alone.
+     */
+    private static final String ESCAPED_STRINGS_MARKER = LITERAL_STRING_ESCAPE;
 
     /** Serializes saves within this JVM; the lock file serializes them between processes. */
     private static final Object SAVE_MONITOR = new Object();
@@ -416,7 +424,9 @@ public class Options {
                 + SECTION_SEPARATOR
                 + encodeIntegers()
                 + SECTION_SEPARATOR
-                + encodeStrings();
+                + encodeStrings()
+                + ESCAPED_STRINGS_MARKER
+                + SECTION_SEPARATOR;
     }
 
     public boolean decodeAllOptions(String encodedData) {
@@ -497,14 +507,16 @@ public class Options {
     }
 
     private void decodeStrings(StringTokenizer tokenizer) {
-        String tokenValue;
+        List<String> tokens = new ArrayList<>();
+        while (tokenizer.hasMoreTokens()) {
+            tokens.add(tokenizer.nextToken());
+        }
+        boolean escaped = !tokens.isEmpty() && tokens.getLast().equals(ESCAPED_STRINGS_MARKER);
+        if (escaped) {
+            tokens.removeLast();
+        }
         for (int index = 0; index < STRING_OPTIONS_COUNT; index++) {
-            if (tokenizer.hasMoreTokens()) {
-                tokenValue = tokenizer.nextToken();
-            } else {
-                tokenValue = null;
-            }
-            stringOptions[index] = decodeString(tokenValue);
+            stringOptions[index] = decodeString(index < tokens.size() ? tokens.get(index) : null, escaped);
         }
     }
 
@@ -520,11 +532,12 @@ public class Options {
         return value;
     }
 
-    private static String decodeString(String token) {
+    /** Reads a value as {@link #encodeString} wrote it, or, unless {@code escaped}, as earlier versions did. */
+    private static String decodeString(String token, boolean escaped) {
         if (token == null || token.equals(EMPTY_STRING_TOKEN)) {
             return "";
         }
-        if (token.startsWith(LITERAL_STRING_ESCAPE)) {
+        if (escaped && token.startsWith(LITERAL_STRING_ESCAPE)) {
             return token.substring(LITERAL_STRING_ESCAPE.length());
         }
         return token;

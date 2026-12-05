@@ -157,6 +157,47 @@ class OptionsTest {
     }
 
     @Test
+    void decode_configWrittenByEarlierVersions_keepsAValueThatStartsWithTheEscapeAsWritten() {
+        Options original = new Options();
+        original.setString(Options.STR_STORAGE, "shelf");
+        original.setString(Options.STR_THEME_DARK, "catppuccin_mocha");
+        // Earlier versions wrote every value as it was, and nothing after the last one.
+        String earlierFormat = legacyEncoding(original)
+                .replace(
+                        Options.SECTION_SEPARATOR + "shelf" + Options.SECTION_SEPARATOR,
+                        Options.SECTION_SEPARATOR + "\u0003shelf" + Options.SECTION_SEPARATOR);
+
+        Options decoded = new Options();
+        assertTrue(decoded.decodeAllOptions(earlierFormat));
+
+        assertEquals("\u0003shelf", decoded.getString(Options.STR_STORAGE));
+        assertEquals("catppuccin_mocha", decoded.getString(Options.STR_THEME_DARK));
+    }
+
+    @Test
+    void encode_endsWithValuesEarlierVersionsRead() {
+        Options original = new Options();
+        original.setString(Options.STR_THEME_DARK, "catppuccin_mocha");
+
+        String encoded = original.encodeAllOptions();
+        String[] tokens = encoded.split(Options.SECTION_SEPARATOR);
+
+        // Sections: version, booleans, integers, then the strings; earlier versions read exactly that many.
+        assertEquals("catppuccin_mocha", tokens[3 + Options.STR_THEME_DARK]);
+    }
+
+    /** The configuration as versions before the escape wrote it: no value escaped, nothing after the last one. */
+    private static String legacyEncoding(Options options) {
+        String encoded = options.encodeAllOptions();
+        String[] tokens = encoded.split(Options.SECTION_SEPARATOR, -1);
+        StringBuilder legacy = new StringBuilder();
+        for (int index = 0; index < 3 + Options.STRING_OPTIONS_COUNT; index++) {
+            legacy.append(tokens[index]).append(Options.SECTION_SEPARATOR);
+        }
+        return legacy.toString();
+    }
+
+    @Test
     void decode_oldConfigWithOnlyOneThemeSlot_migratesCorrectly() {
         // Simulate old config: 20 string slots (no STR_THEME_DARK)
         Options old = new Options();
