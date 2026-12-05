@@ -226,8 +226,21 @@ public class AniDBConnection implements ActionListener {
 
     public synchronized int ping() throws IOException, AniDBException {
         generateTag();
-        sendRaw("PING tag=" + currentTag, true);
+        try {
+            sendRaw("PING tag=" + currentTag, true);
+        } catch (AniDBException ex) {
+            noteBan(ex);
+            throw ex;
+        }
         return (int) timeUsed;
+    }
+
+    /** Remembers a ban, after which no further packet is sent on this session. */
+    private void noteBan(AniDBException ex) {
+        if (ex.is(AniDBException.USER_BANNED) || ex.is(AniDBException.CLIENT_BANNED)) {
+            bannedByAniDB = true;
+            authenticated = false;
+        }
     }
 
     @SuppressWarnings("java:S5542") // ECB mode required by AniDB protocol
@@ -359,13 +372,19 @@ public class AniDBConnection implements ActionListener {
             }
             return true;
         }
-        if (bannedByAniDB || aniDBSilent) {
-            // A ban ends the session on AniDB's side, and another packet may extend it; to a server that stopped
-            // replying, LOGOUT would only sit through its own retries. AniDB drops the session after 35 idle minutes.
-            authenticated = false;
-            return true;
+        AniDBConnectionResponse response;
+        // Holding the lock requests take, so that one still in flight, such as during a Ctrl-C, ends first and
+        // what it heard from AniDB decides.
+        synchronized (this) {
+            if (bannedByAniDB || aniDBSilent) {
+                // A ban ends the session on AniDB's side, and another packet may extend it; to a server that
+                // stopped replying, LOGOUT would only sit through its own retries. AniDB drops the session after
+                // 35 idle minutes.
+                authenticated = false;
+                return true;
+            }
+            response = send("LOGOUT", null, true);
         }
-        AniDBConnectionResponse response = send("LOGOUT", null, true);
         if (response == null) {
             return false;
         }
@@ -453,10 +472,7 @@ public class AniDBConnection implements ActionListener {
                 aniDBSilent = false;
                 return response;
             } catch (AniDBException ex) {
-                if (ex.is(AniDBException.USER_BANNED) || ex.is(AniDBException.CLIENT_BANNED)) {
-                    bannedByAniDB = true;
-                    authenticated = false;
-                }
+                noteBan(ex);
                 throw ex;
             } catch (SocketTimeoutException ex) {
                 if (shutdown) {

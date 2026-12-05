@@ -186,6 +186,47 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void logoutSendsNothingOnceAniDBHasBannedTheSessionInReplyToAKeepAlivePing() throws Exception {
+        TestConnection connection = loggedInConnection();
+        connection.fail(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+        assertThrows(AniDBException.class, connection::ping);
+        int sent = connection.commands.size();
+
+        assertTrue(connection.logout());
+
+        assertEquals(sent, connection.commands.size(), connection.commands.toString());
+    }
+
+    @Test
+    void logoutWaitsForTheRequestInFlightAndSendsNothingWhenItEndsInABan() throws Exception {
+        TestConnection connection = loggedInConnection();
+        CountDownLatch requestSent = new CountDownLatch(1);
+        CountDownLatch releaseReply = new CountDownLatch(1);
+        connection.holdNextReply(requestSent, releaseReply);
+        connection.fail(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+        connection.respond(response("203 LOGGED OUT"));
+        ExecutorService network = Executors.newSingleThreadExecutor();
+        ExecutorService shutdown = Executors.newSingleThreadExecutor();
+        try {
+            Future<AniDBConnectionResponse> request = network.submit(() -> connection.send("MYLISTADD", "fid=1", true));
+            assertTrue(requestSent.await(2, TimeUnit.SECONDS));
+            int sent = connection.commands.size();
+
+            Future<Boolean> logout = shutdown.submit(connection::logout);
+            Thread.sleep(300);
+            releaseReply.countDown();
+
+            assertThrows(java.util.concurrent.ExecutionException.class, () -> request.get(2, TimeUnit.SECONDS));
+            assertTrue(logout.get(2, TimeUnit.SECONDS));
+            assertEquals(sent, connection.commands.size(), connection.commands.toString());
+        } finally {
+            releaseReply.countDown();
+            network.shutdownNow();
+            shutdown.shutdownNow();
+        }
+    }
+
+    @Test
     void logoutSendsNothingOnceAniDBHasStoppedReplying() throws Exception {
         TestConnection connection = loggedInConnection();
         for (int attempt = 0; attempt < 3; attempt++) {
