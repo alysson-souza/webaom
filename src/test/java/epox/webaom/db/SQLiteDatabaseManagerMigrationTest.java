@@ -321,6 +321,43 @@ class SQLiteDatabaseManagerMigrationTest {
     }
 
     @Test
+    void fileUrlDecodesEachValidEscapeAndKeepsAStrayPercentSignAsSQLiteDoes() throws Exception {
+        Path dbPath = tempDir.resolve("100% done%.db");
+        createFutureVersionDatabase(dbPath, 9);
+        String url = "jdbc:sqlite:file://" + tempDir.toAbsolutePath() + "/100%25%20done%.db";
+
+        assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
+        assertEquals(dbPath.toAbsolutePath().normalize(), SQLiteDatabaseManager.databaseFile(url));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                ResultSet version = statement.executeQuery("select ver from vtb")) {
+            assertTrue(version.next());
+            assertEquals(9, version.getInt(1));
+        }
+    }
+
+    @Test
+    void fileUrlWithADriveLetterNamesAnAbsolutePathOutsideWindows() {
+        org.junit.jupiter.api.Assumptions.assumeFalse(
+                java.io.File.separatorChar == '\\', "Windows reads C: as a drive");
+
+        assertEquals(
+                Path.of("/C:/library.db"), SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file:///C:/library.db"));
+    }
+
+    @Test
+    void fileUrlWithAnAuthorityOtherThanLocalhostIsLeftForTheDriverToReject() {
+        String url = "jdbc:sqlite:file://remotehost" + tempDir.toAbsolutePath() + "/absent.db";
+
+        assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
+        assertNull(SQLiteDatabaseManager.databaseFile(url));
+        assertEquals(
+                tempDir.resolve("present.db").toAbsolutePath().normalize(),
+                SQLiteDatabaseManager.databaseFile(
+                        "jdbc:sqlite:file://localhost" + tempDir.toAbsolutePath() + "/present.db"));
+    }
+
+    @Test
     void databaseInAFolderThatCannotBeSearchedIsNotTakenForMissing() throws Exception {
         Path folder = Files.createDirectory(tempDir.resolve("locked"));
         Path dbPath = folder.resolve("webaom.db");

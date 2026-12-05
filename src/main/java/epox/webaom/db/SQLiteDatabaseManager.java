@@ -16,7 +16,8 @@
 
 package epox.webaom.db;
 
-import java.net.URLDecoder;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -127,8 +128,8 @@ public class SQLiteDatabaseManager extends DatabaseManager {
 
     /**
      * The path in the rest of an SQLite {@code file:} URI, as SQLite reads it: after an empty or {@code localhost}
-     * authority, before any fragment, with {@code %XX} escapes decoded and a Windows drive letter's leading slash
-     * dropped.
+     * authority, before any fragment, with each {@code %XX} escape decoded, and on Windows without the slash before
+     * a drive letter. Null for any other authority, which SQLite refuses to open.
      */
     private static String fileUriPath(String uriRest) {
         String path = uriRest;
@@ -138,21 +139,42 @@ public class SQLiteDatabaseManager extends DatabaseManager {
         }
         if (path.startsWith("//")) {
             int pathStart = path.indexOf('/', 2);
+            String authority = pathStart < 0 ? path.substring(2) : path.substring(2, pathStart);
+            if (!authority.isEmpty() && !authority.equals("localhost")) {
+                return null;
+            }
             path = pathStart < 0 ? "" : path.substring(pathStart);
         }
-        if (path.length() >= 3
+        path = decodePercentEscapes(path);
+        if (File.separatorChar == '\\'
+                && path.length() >= 3
                 && path.charAt(0) == '/'
                 && Character.isLetter(path.charAt(1))
                 && path.charAt(2) == ':') {
             // file:///C:/webaom.db names C:/webaom.db on Windows.
             path = path.substring(1);
         }
-        try {
-            // SQLite leaves '+' as it is, unlike form decoding.
-            return URLDecoder.decode(path.replace("+", "%2B"), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException malformed) {
-            return path;
+        return path;
+    }
+
+    /** Decodes each {@code %} followed by two hex digits, as SQLite does, and keeps any other {@code %} as it is. */
+    private static String decodePercentEscapes(String text) {
+        if (text.indexOf('%') < 0) {
+            return text;
         }
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream decoded = new ByteArrayOutputStream(bytes.length);
+        for (int index = 0; index < bytes.length; index++) {
+            int high = index + 2 < bytes.length ? Character.digit(bytes[index + 1], 16) : -1;
+            int low = index + 2 < bytes.length ? Character.digit(bytes[index + 2], 16) : -1;
+            if (bytes[index] == '%' && high >= 0 && low >= 0) {
+                decoded.write(high * 16 + low);
+                index += 2;
+            } else {
+                decoded.write(bytes[index]);
+            }
+        }
+        return decoded.toString(StandardCharsets.UTF_8);
     }
 
     private static String databasePath(String jdbcUrl) {
@@ -175,6 +197,9 @@ public class SQLiteDatabaseManager extends DatabaseManager {
                 return null;
             }
             databasePath = fileUriPath(databasePath.substring("file:".length()));
+            if (databasePath == null) {
+                return null;
+            }
         }
 
         if (databasePath.startsWith("~/")) {
