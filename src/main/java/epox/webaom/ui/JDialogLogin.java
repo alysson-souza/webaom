@@ -43,10 +43,6 @@ import javax.swing.JTextField;
 import javax.swing.border.EmptyBorder;
 
 public class JDialogLogin extends JDialog implements ActionListener {
-    private static final String API_KEY_EXPLANATION =
-            "<html>The UDP API Key set in your AniDB profile settings. With it, AniDB encrypts the connection,<br>so"
-                + " it must match the key set there: after changing it on AniDB, enter the new one here.<br>Leave it"
-                + " empty to log in without encryption.</html>";
     private static final DisplayEnvironment DISPLAY_ENVIRONMENT = DisplayEnvironment.current();
     private static final WindowLayoutPolicy WINDOW_LAYOUT_POLICY = new WindowLayoutPolicy();
     private boolean success = false;
@@ -69,7 +65,7 @@ public class JDialogLogin extends JDialog implements ActionListener {
         apiPassField = new JTextField(AppContext.userPass.apiKey, 20);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         DialogHelper.bindEscapeToClose(getRootPane(), this::dispose);
-        apiPassField.setToolTipText(API_KEY_EXPLANATION);
+        apiPassField.setToolTipText("The UDP API Key from your AniDB profile. Leave empty to log in unencrypted.");
         okButton = new JButton("OK");
         okButton.setToolTipText("<html>Login is required to access the <i>AniDB UDP Service</i> which"
                 + " enables<br>WebAOM to identify files and add them to your MyList.</html>");
@@ -107,16 +103,11 @@ public class JDialogLogin extends JDialog implements ActionListener {
 
         gridConstraints.gridwidth = GridBagConstraints.RELATIVE;
         gridConstraints.weightx = 0.2;
-        JLabel apiKeyLabel = new JLabel("API key (optional):");
-        apiKeyLabel.setToolTipText(API_KEY_EXPLANATION);
-        contentPanel.add(apiKeyLabel, gridConstraints);
+        contentPanel.add(new JLabel("API key (optional):"), gridConstraints);
 
         gridConstraints.gridwidth = GridBagConstraints.REMAINDER;
         gridConstraints.weightx = 0.8;
         contentPanel.add(apiPassField, gridConstraints);
-
-        gridConstraints.weightx = 1.0;
-        contentPanel.add(new JLabel(API_KEY_EXPLANATION), gridConstraints);
 
         gridConstraints.weightx = 1.0;
         contentPanel.add(okButton, gridConstraints);
