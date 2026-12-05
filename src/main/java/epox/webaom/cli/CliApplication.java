@@ -114,12 +114,7 @@ public final class CliApplication implements AutoCloseable {
             String credentials = options.getString(Options.STR_USERNAME);
             if (credentials != null && !credentials.isBlank()) {
                 AppContext.userPass.set(credentials);
-                if (AppContext.userPass.decodedWithLegacyKey()) {
-                    // Stored with the key that changed with every OS update; store it again with the stable key.
-                    // A failed save changes nothing: the legacy key still reads it until the next attempt.
-                    options.setString(Options.STR_USERNAME, AppContext.userPass.get(true));
-                    options.saveToFileUnchecked();
-                }
+                AppContext.storeLegacyLoginAgain(options);
             }
         } else {
             AppContext.fileHandler.loadDefaultExtensions();

@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import epox.webaom.db.DatabaseManager;
 import epox.webaom.util.PlatformPaths;
@@ -31,6 +32,62 @@ import org.junit.jupiter.api.io.TempDir;
 class AppContextTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void legacyLoginIsStoredAgainWithTheStableKey() throws Exception {
+        Path config = tempDir.resolve("config");
+        Options stored = new Options(config);
+        stored.setString(Options.STR_USERNAME, epox.util.LegacyUserPassEncoding.encode("alice", "secret", null));
+        assertTrue(stored.saveToFileUnchecked());
+        Options options = new Options(config);
+        assertTrue(options.loadFromFileQuietly());
+        try {
+            AppContext.userPass.set(options.getString(Options.STR_USERNAME));
+
+            AppContext.storeLegacyLoginAgain(options);
+
+            assertEquals("secret", storedLogin(config).password);
+            assertFalse(storedLogin(config).decodedWithLegacyKey());
+            assertEquals("secret", AppContext.userPass.password);
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
+    @Test
+    void legacyLoginIsNotStoredAgainOverALogoutSavedSinceItWasRead() throws Exception {
+        Path config = tempDir.resolve("config");
+        Options stored = new Options(config);
+        stored.setString(Options.STR_USERNAME, epox.util.LegacyUserPassEncoding.encode("alice", "secret", null));
+        assertTrue(stored.saveToFileUnchecked());
+        Options options = new Options(config);
+        assertTrue(options.loadFromFileQuietly());
+        try {
+            AppContext.userPass.set(options.getString(Options.STR_USERNAME));
+            Options otherProcess = new Options(config);
+            assertTrue(otherProcess.loadFromFileQuietly());
+            otherProcess.setString(Options.STR_USERNAME, "alice");
+            assertTrue(otherProcess.saveToFileUnchecked());
+
+            AppContext.storeLegacyLoginAgain(options);
+
+            assertNull(storedLogin(config).password);
+            assertEquals("alice", AppContext.userPass.username);
+            assertNull(AppContext.userPass.password);
+            assertTrue(options.saveToFileUnchecked());
+            assertNull(storedLogin(config).password, "a later save must not bring the password back");
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
+    private static epox.util.UserPass storedLogin(Path config) {
+        Options reloaded = new Options(config);
+        assertTrue(reloaded.loadFromFileQuietly());
+        epox.util.UserPass login = new epox.util.UserPass(null, null, null);
+        login.set(reloaded.getString(Options.STR_USERNAME));
+        return login;
+    }
 
     @Test
     void getLegacyTemplatePath_developmentModeDisablesLegacyTemplate() {

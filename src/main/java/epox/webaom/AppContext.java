@@ -114,6 +114,34 @@ public final class AppContext {
         // static only
     }
 
+    /**
+     * Stores the login {@link #userPass} read from {@code options} with the legacy key again, with the key an OS
+     * update does not change. If another WebAOM changed the stored login after {@code options} was read, as a
+     * logout does, that change stands, and the login it left is the one used here. A save that fails changes
+     * nothing: the legacy key still reads the login until the next attempt.
+     */
+    public static void storeLegacyLoginAgain(Options options) {
+        if (!userPass.decodedWithLegacyKey()) {
+            return;
+        }
+        String read = options.getString(Options.STR_USERNAME);
+        options.setString(Options.STR_USERNAME, userPass.get(true));
+        Options.SaveResult result = options.saveToFileUncheckedUnlessConflicting();
+        if (result == Options.SaveResult.SAVED) {
+            return;
+        }
+        // Left changed, the login would go into the file with whatever this WebAOM saves next.
+        options.setString(Options.STR_USERNAME, read);
+        if (result == Options.SaveResult.CONFLICT && options.loadFromFileQuietly()) {
+            String current = options.getString(Options.STR_USERNAME);
+            if (current == null || current.isBlank()) {
+                userPass.clear();
+            } else {
+                userPass.set(current);
+            }
+        }
+    }
+
     private static String loadVersion() {
         try (InputStream inputStream =
                 AppContext.class.getClassLoader().getResourceAsStream("webaom-version.properties")) {

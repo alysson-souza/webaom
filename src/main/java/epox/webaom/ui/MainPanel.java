@@ -921,11 +921,7 @@ public class MainPanel extends JPanel
             autoAddToMylistCheckbox.setSelected(options.getBoolean(Options.BOOL_ADD_FILE));
             altViewPanel.getLoadAllJobsCheckbox().setSelected(options.getBoolean(Options.BOOL_LOAD_ALL_JOBS));
             AppContext.userPass.set(options.getString(Options.STR_USERNAME));
-            if (AppContext.userPass.decodedWithLegacyKey()) {
-                // Stored with the key that changed with every OS update; store it again with the stable key.
-                options.setString(Options.STR_USERNAME, AppContext.userPass.get(true));
-                options.saveToFile();
-            }
+            AppContext.storeLegacyLoginAgain(options);
             mylistOptionsPanel.loadFromOptions(options);
             AppContext.fileHandler.loadOptions(options);
             connectionOptionsPanel.loadOptions(options);
