@@ -344,16 +344,17 @@ class SQLiteDatabaseManagerMigrationTest {
         String folder = tempDir.toAbsolutePath().toString();
         List<String> urls = new java.util.ArrayList<>(List.of(
                 "jdbc:sqlite:" + folder + "/setting.db?journal_mode=WAL",
-                "jdbc:sqlite:" + folder + "/unknown.db?colour=blue",
-                "jdbc:sqlite:" + folder + "/mixed.db?journal_mode=WAL&colour=blue",
-                "jdbc:sqlite:" + folder + "/catalog.db?region=eu&edition=tv",
-                "jdbc:sqlite:" + folder + "/three.db?a=1&journal_mode=WAL&b=2&&c=3",
                 "JDBC:SQLITE:" + folder + "/upper.db",
-                "jdbc:sqlite:file:" + folder + "/uri-setting.db?mode=rwc"));
+                "jdbc:sqlite:file:" + tempDir.toUri().getRawPath() + "uri-setting.db?mode=rwc"));
         if (java.io.File.separatorChar != '\\') {
-            // Windows file names can't contain '?'.
-            urls.add("jdbc:sqlite:" + folder + "/question?.db");
-            urls.add("jdbc:sqlite:file:" + folder + "/uri?.db");
+            // The driver keeps a '?' in each of these file names, and Windows file names can't contain one.
+            urls.addAll(List.of(
+                    "jdbc:sqlite:" + folder + "/question?.db",
+                    "jdbc:sqlite:" + folder + "/unknown.db?colour=blue",
+                    "jdbc:sqlite:" + folder + "/mixed.db?journal_mode=WAL&colour=blue",
+                    "jdbc:sqlite:" + folder + "/catalog.db?region=eu&edition=tv",
+                    "jdbc:sqlite:" + folder + "/three.db?a=1&journal_mode=WAL&b=2&&c=3",
+                    "jdbc:sqlite:file:" + folder + "/uri?.db"));
         }
         for (String url : urls) {
             Path opened;
@@ -362,6 +363,8 @@ class SQLiteDatabaseManagerMigrationTest {
                     ResultSet databases = statement.executeQuery("PRAGMA database_list")) {
                 assertTrue(databases.next());
                 opened = Path.of(databases.getString(3)).toRealPath();
+            } catch (java.sql.SQLException exception) {
+                throw new AssertionError("The driver could not open " + url, exception);
             }
 
             assertEquals(opened, SQLiteDatabaseManager.databaseFile(url).toRealPath(), url);
