@@ -31,6 +31,7 @@ Unreleased:
 *When the API key saved in WebAOM no longer matches the one in your AniDB profile, for example after changing it on AniDB, WebAOM now says so instead of reporting a timed-out connection. On the command line this exits with 4, since trying again later will not help. `login --help` now explains what the API key is for.
 *Desktop app: on macOS, quitting with Cmd-Q, from the menu or from the Dock now saves your settings as closing the window does. Before, changes such as a new theme or a saved password were lost.
 *Desktop app: on macOS with Appearance set to Auto, the dark theme of your theme pair is now used while macOS is dark. Before, WebAOM always took Auto for light. Switching from Dark back to Light now changes the theme back too.
+*Desktop app: when your settings can't be saved on closing, WebAOM now asks whether to close without them instead of closing anyway. An empty port field no longer stops the window from closing or WebAOM from connecting; it now means the default port.
 *Many smaller fixes, including titles cut short at codes such as `&#12`, log lines containing `<` or `&`, `!watched` with an ed2k link, and settings set to the word `null` or containing control characters.
 
 2.6.0 29.08.2026:
