@@ -34,13 +34,11 @@ import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Rectangle;
-import java.awt.desktop.QuitHandler;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.util.OptionalInt;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import javax.imageio.ImageIO;
@@ -56,6 +54,8 @@ public class WebAOM {
     private static final Dimension MAIN_WINDOW_MINIMUM_SIZE = new Dimension(800, 648);
     private static final DisplayEnvironment DISPLAY_ENVIRONMENT = DisplayEnvironment.current();
     private static final WindowLayoutPolicy WINDOW_LAYOUT_POLICY = new WindowLayoutPolicy();
+    private static final ApplicationCloser APPLICATION_CLOSER =
+            new ApplicationCloser(() -> AppContext.shutdown(true), OsAppearanceMonitor::stop);
 
     public static void main(String[] args) {
         if (args.length > 0) {
@@ -222,7 +222,7 @@ public class WebAOM {
         frame.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosing(java.awt.event.WindowEvent event) {
-                if (closeApplication()) {
+                if (APPLICATION_CLOSER.close()) {
                     System.exit(0);
                 }
             }
@@ -238,35 +238,8 @@ public class WebAOM {
      */
     private static void routeQuitThroughClose() {
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
-            Desktop.getDesktop().setQuitHandler(quitHandler(WebAOM::closeApplication));
+            Desktop.getDesktop().setQuitHandler(APPLICATION_CLOSER.quitHandler());
         }
-    }
-
-    /** Quits when {@code close} closes the application, and cancels the quit when it is cancelled. */
-    static QuitHandler quitHandler(BooleanSupplier close) {
-        return (event, response) -> {
-            if (close.getAsBoolean()) {
-                response.performQuit();
-            } else {
-                response.cancelQuit();
-            }
-        };
-    }
-
-    private static boolean closeApplication() {
-        return closeApplication(() -> AppContext.shutdown(true), OsAppearanceMonitor::stop);
-    }
-
-    /**
-     * Saves and closes the application, asking about unsaved options unless they are saved automatically. Returns
-     * false when the user cancels; the window then stays open and keeps following the system appearance.
-     */
-    static boolean closeApplication(BooleanSupplier shutdown, Runnable stopAppearanceMonitor) {
-        if (!shutdown.getAsBoolean()) {
-            return false;
-        }
-        stopAppearanceMonitor.run();
-        return true;
     }
 
     private static void startOsAppearanceMonitor() {
