@@ -26,6 +26,7 @@ import epox.webaom.DiskIOManager;
 import epox.webaom.Options;
 import epox.webaom.data.Mylist;
 import epox.webaom.data.MylistStates;
+import epox.webaom.net.AniDBConnection;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.KeyEvent;
@@ -148,6 +149,26 @@ class OptionsPanelsCharacterizationTest {
         assertEquals(5678, saved.getInteger(Options.INT_LOCAL_PORT));
         assertEquals(60, saved.getInteger(Options.INT_TIMEOUT));
         assertEquals(10, saved.getInteger(Options.INT_DATAGRAM_DELAY));
+    }
+
+    @Test
+    void connectionPortFieldsLeftEmptyOrHoldingNoPortUseTheDefaultPorts() {
+        ConnectionOptionsPanel panel = new ConnectionOptionsPanel();
+        panel.remotePortTextField.setText("");
+        panel.localPortTextField.setText("70000");
+
+        Options saved = options("connection-empty-ports");
+        panel.saveOptions(saved);
+
+        assertEquals(AniDBConnection.DEFAULT_REMOTE_PORT, saved.getInteger(Options.INT_REMOTE_PORT));
+        assertEquals(AniDBConnection.DEFAULT_LOCAL_PORT, saved.getInteger(Options.INT_LOCAL_PORT));
+        assertEquals(AniDBConnection.DEFAULT_REMOTE_PORT, panel.getRemotePort());
+        assertEquals(AniDBConnection.DEFAULT_LOCAL_PORT, panel.getLocalPort());
+
+        panel.remotePortTextField.setText("0");
+        panel.localPortTextField.setText("0");
+        assertEquals(AniDBConnection.DEFAULT_REMOTE_PORT, panel.getRemotePort());
+        assertEquals(0, panel.getLocalPort(), "local port 0 lets the system pick one");
     }
 
     @Test

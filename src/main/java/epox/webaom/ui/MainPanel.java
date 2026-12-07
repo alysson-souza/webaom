@@ -575,11 +575,11 @@ public class MainPanel extends JPanel
     }
 
     public int getRemotePort() {
-        return Integer.parseInt(connectionOptionsPanel.remotePortTextField.getText());
+        return connectionOptionsPanel.getRemotePort();
     }
 
     public int getLocalPort() {
-        return Integer.parseInt(connectionOptionsPanel.localPortTextField.getText());
+        return connectionOptionsPanel.getLocalPort();
     }
 
     ///////////////////////////// IMPLEMENTATIONS////////////////////////////////
