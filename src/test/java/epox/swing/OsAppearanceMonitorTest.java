@@ -19,9 +19,18 @@ package epox.swing;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 class OsAppearanceMonitorTest {
+
+    @AfterEach
+    void forgetTheAppearanceSeen() {
+        OsAppearanceMonitor.resetForTesting();
+    }
 
     @Test
     void detectMacOs_darkOutput_returnsDark() {
@@ -90,6 +99,54 @@ class OsAppearanceMonitorTest {
         assertNotNull(OsAppearanceMonitor.runCommand(javaBinary(), "--version"));
     }
 
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void runCommand_commandStillRunningAfterTheTimeout_returnsNullAtTheTimeout() {
+        long started = System.nanoTime();
+
+        assertNull(OsAppearanceMonitor.runCommand("sh", "-c", "sleep 6; echo Dark"));
+
+        assertTrue(System.nanoTime() - started < 4_000_000_000L, "the command limit is 2 seconds");
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void runCommand_outputHeldOpenAfterTheCommandExits_returnsNullAtTheTimeout() {
+        long started = System.nanoTime();
+
+        assertNull(OsAppearanceMonitor.runCommand("sh", "-c", "sleep 6 & echo Dark"));
+
+        assertTrue(System.nanoTime() - started < 4_000_000_000L, "the command limit is 2 seconds");
+    }
+
+    @Test
+    void theAppearanceLastSeenIsAnsweredWithoutAskingTheSystemAgain() {
+        AtomicInteger asked = new AtomicInteger();
+        OsAppearanceMonitor.useDetectorForTesting(() -> {
+            asked.incrementAndGet();
+            return OsAppearanceMonitor.Appearance.DARK;
+        });
+
+        assertTrue(OsAppearanceMonitor.wasOsDarkWhenLastChecked());
+        assertTrue(OsAppearanceMonitor.wasOsDarkWhenLastChecked());
+
+        assertEquals(1, asked.get(), "the theme picker runs on the event thread and must not wait on commands");
+    }
+
+    @Test
+    void anAppearanceThatCouldNotBeReadIsAskedForAgain() {
+        AtomicInteger asked = new AtomicInteger();
+        OsAppearanceMonitor.useDetectorForTesting(() -> {
+            asked.incrementAndGet();
+            return OsAppearanceMonitor.Appearance.UNKNOWN;
+        });
+
+        assertFalse(OsAppearanceMonitor.wasOsDarkWhenLastChecked());
+        assertFalse(OsAppearanceMonitor.wasOsDarkWhenLastChecked());
+
+        assertEquals(2, asked.get());
+    }
+
     private static String javaBinary() {
         String executableName = System.getProperty("os.name", "").toLowerCase().contains("win") ? "java.exe" : "java";
         return Path.of(System.getProperty("java.home"), "bin", executableName).toString();
@@ -136,23 +193,44 @@ class OsAppearanceMonitorTest {
         assertEquals(2, macOs.appKitQueries());
     }
 
+    @Test
+    void macOsSwitchedBackToAutoAsksAppKitAgainRatherThanReusingAnEarlierAnswer() {
+        FakeMacOs macOs = new FakeMacOs(null, "1\n", "NSAppearanceNameDarkAqua\n");
+        assertEquals(OsAppearanceMonitor.Appearance.DARK, macOs.appearance.detect());
+
+        macOs.switchesAutomatically = null;
+        macOs.now += 5_000;
+        assertEquals(OsAppearanceMonitor.Appearance.LIGHT, macOs.appearance.detect());
+
+        macOs.switchesAutomatically = "1\n";
+        macOs.effectiveAppearance = "NSAppearanceNameAqua\n";
+        macOs.now += 5_000;
+        assertEquals(OsAppearanceMonitor.Appearance.LIGHT, macOs.appearance.detect());
+    }
+
     private static final class FakeMacOs {
         private final java.util.List<String> commands = new java.util.ArrayList<>();
         private long now = 1_000_000;
         private final OsAppearanceMonitor.MacOsAppearance appearance;
+        private String interfaceStyle;
+        private String switchesAutomatically;
+        private String effectiveAppearance;
 
         FakeMacOs(String interfaceStyle, String switchesAutomatically, String effectiveAppearance) {
+            this.interfaceStyle = interfaceStyle;
+            this.switchesAutomatically = switchesAutomatically;
+            this.effectiveAppearance = effectiveAppearance;
             appearance = new OsAppearanceMonitor.MacOsAppearance(
                     command -> {
                         String joined = String.join(" ", command);
                         commands.add(joined);
                         if (joined.endsWith("AppleInterfaceStyle")) {
-                            return interfaceStyle;
+                            return this.interfaceStyle;
                         }
                         if (joined.endsWith("AppleInterfaceStyleSwitchesAutomatically")) {
-                            return switchesAutomatically;
+                            return this.switchesAutomatically;
                         }
-                        return joined.startsWith("osascript") ? effectiveAppearance : null;
+                        return joined.startsWith("osascript") ? this.effectiveAppearance : null;
                     },
                     () -> now);
         }

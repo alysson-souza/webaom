@@ -253,12 +253,12 @@ public class WebAOM {
     private static FlatLafTheme loadStartupTheme() {
         Options startupOptions = new Options();
         if (!startupOptions.loadFromFile()) {
-            return OsAppearanceMonitor.isOsDarkMode()
+            return OsAppearanceMonitor.wasOsDarkWhenLastChecked()
                     ? FlatLafTheme.getDefaultDarkTheme()
                     : FlatLafTheme.getDefaultLightTheme();
         }
 
-        boolean osDark = OsAppearanceMonitor.isOsDarkMode();
+        boolean osDark = OsAppearanceMonitor.wasOsDarkWhenLastChecked();
         String themeValue = osDark
                 ? startupOptions.getString(Options.STR_THEME_DARK)
                 : startupOptions.getString(Options.STR_THEME_LIGHT);

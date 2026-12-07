@@ -59,7 +59,7 @@ public class ThemeComboBox extends JComboBox<Object> {
     private boolean suppressApply;
 
     public ThemeComboBox(Component rootComponent) {
-        this(rootComponent, OsAppearanceMonitor::isOsDarkMode, SystemInfo.isMacOS);
+        this(rootComponent, OsAppearanceMonitor::wasOsDarkWhenLastChecked, SystemInfo.isMacOS);
     }
 
     ThemeComboBox(Component rootComponent, BooleanSupplier osDarkModeSupplier) {
