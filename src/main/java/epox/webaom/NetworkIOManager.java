@@ -100,7 +100,7 @@ public class NetworkIOManager implements Runnable {
                         timedOut = message.contains("TIME OUT");
                         AppContext.gui.status1(message);
                         AppContext.gui.showMessage(" " + message);
-                        if (!e.is(AniDBException.ENCRYPTION)) {
+                        if (!e.is(AniDBException.ENCRYPTION) && !e.is(AniDBException.API_KEY_MISMATCH)) {
                             AppContext.gui.kill();
                             AppContext.gui.handleFatalError(true);
                         }

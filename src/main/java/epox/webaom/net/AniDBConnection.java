@@ -686,7 +686,7 @@ public class AniDBConnection implements ActionListener {
                     // AniDB encrypts with the API key set in the user's profile, so the very first reply failing
                     // means WebAOM's key is another one, such as the key before a change on AniDB.
                     throw new AniDBException(
-                            AniDBException.ENCRYPTION,
+                            AniDBException.API_KEY_MISMATCH,
                             "AniDB's reply could not be decrypted with the saved API key. It probably differs from the"
                                     + " API key in your AniDB profile: save the current one, or remove it to log in"
                                     + " without encryption.");

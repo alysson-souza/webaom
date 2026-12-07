@@ -238,11 +238,19 @@ class CliApplicationNetworkTest {
         when(client.connect()).thenReturn(true);
         when(client.login())
                 .thenThrow(new AniDBException(
-                        AniDBException.ENCRYPTION, "AniDB's reply could not be decrypted with the saved API key."));
+                        AniDBException.API_KEY_MISMATCH,
+                        "AniDB's reply could not be decrypted with the saved API key."));
 
         CliException exception = assertThrows(CliException.class, application(client)::connection);
 
         assertEquals(4, exception.exitCode());
+    }
+
+    @Test
+    void replyThatCannotBeDecryptedAfterTheApiKeyWorkedIsWorthRetryingLater() {
+        CliException exception = CliApplication.anidbFailure(new AniDBException(AniDBException.ENCRYPTION));
+
+        assertEquals(3, exception.exitCode());
     }
 
     @Test

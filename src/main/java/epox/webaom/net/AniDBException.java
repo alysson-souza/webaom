@@ -30,6 +30,11 @@ public class AniDBException extends Exception {
     public static final int USER_BANNED = 9;
     /** Reply 505: AniDB refuses the request as sent; resending it unchanged gets the same answer. */
     public static final int ILLEGAL_INPUT = 10;
+    /**
+     * AniDB's first encrypted reply could not be decrypted: the saved API key differs from the one in the AniDB
+     * profile. A failure after a reply has been decrypted is {@link #ENCRYPTION} instead.
+     */
+    public static final int API_KEY_MISMATCH = 11;
 
     private final int code;
 

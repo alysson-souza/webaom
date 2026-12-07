@@ -46,7 +46,7 @@ public final class CliExitCode {
             return BANNED;
         }
         if (exception.is(AniDBException.CLIENT_USER)
-                || exception.is(AniDBException.ENCRYPTION)
+                || exception.is(AniDBException.API_KEY_MISMATCH)
                 || exception.is(AniDBException.CLIENT_BANNED)
                 || exception.is(AniDBException.CLIENT_OUTDATED)
                 || exception.is(AniDBException.ILLEGAL_INPUT)) {

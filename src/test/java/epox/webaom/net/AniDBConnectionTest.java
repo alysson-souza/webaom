@@ -619,13 +619,64 @@ class AniDBConnectionTest {
                 AniDBException exception = assertThrows(AniDBException.class, connection::ping);
                 pong.get(5, TimeUnit.SECONDS);
 
-                assertTrue(exception.is(AniDBException.ENCRYPTION));
+                assertTrue(exception.is(AniDBException.API_KEY_MISMATCH));
                 assertTrue(exception.getMessage().contains("API key"), exception.getMessage());
             } finally {
                 connection.disconnect();
                 executor.shutdownNow();
             }
         }
+    }
+
+    @Test
+    void replyThatCannotBeDecryptedAfterTheApiKeyWorkedIsNotBlamedOnTheKey() throws Exception {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout((int) Duration.ofSeconds(5).toMillis());
+            AniDBConnection connection = new AniDBConnection(null, socketSettings(0, server.getLocalPort()));
+            connection.set("user", "password", "api-key");
+            assertTrue(connection.connect());
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            try {
+                Future<Long> salt = executor.submit(() -> replyOnce(server, "209 salt ENCRYPTION ENABLED"));
+                assertTrue(connection.encrypt() >= 0);
+                salt.get(5, TimeUnit.SECONDS);
+                Future<Long> encryptedPong = executor.submit(() -> replyOnce(server, "300 PONG", "api-key", "salt"));
+                connection.ping();
+                encryptedPong.get(5, TimeUnit.SECONDS);
+                // A reply damaged on the way, after the key has been shown to work.
+                Future<Long> damaged = executor.submit(() -> replyOnce(server, "300 PONG"));
+
+                AniDBException exception = assertThrows(AniDBException.class, connection::ping);
+                damaged.get(5, TimeUnit.SECONDS);
+
+                assertTrue(exception.is(AniDBException.ENCRYPTION));
+                assertFalse(exception.getMessage().contains("API key"), exception.getMessage());
+            } finally {
+                connection.disconnect();
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    /** Replies as AniDB does once encryption is on: AES with the MD5 of the API key and the salt, both ways. */
+    private static long replyOnce(DatagramSocket server, String reply, String apiKey, String salt) throws Exception {
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("MD5");
+        digest.update(apiKey.getBytes(StandardCharsets.UTF_8));
+        digest.update(salt.getBytes(StandardCharsets.UTF_8));
+        javax.crypto.spec.SecretKeySpec key = new javax.crypto.spec.SecretKeySpec(digest.digest(), "AES");
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding");
+        byte[] requestBuffer = new byte[4096];
+        DatagramPacket request = new DatagramPacket(requestBuffer, requestBuffer.length);
+        server.receive(request);
+        long receivedAt = System.currentTimeMillis();
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key);
+        String command =
+                new String(cipher.doFinal(request.getData(), 0, request.getLength()), StandardCharsets.US_ASCII);
+        int tagIndex = command.indexOf("tag=");
+        String tag = command.substring(tagIndex + 4, tagIndex + 10);
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key);
+        send(server, request, cipher.doFinal((tag + " " + reply).getBytes(StandardCharsets.UTF_8)));
+        return receivedAt;
     }
 
     private static long replyOnce(DatagramSocket server) throws IOException {

@@ -224,6 +224,23 @@ class NetworkIOManagerTest {
     }
 
     @Test
+    void apiKeyMismatchDoesNotTriggerTheFatalErrorPath() throws Exception {
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(gui.createConnection()).thenReturn(connection);
+        when(connection.connect()).thenReturn(true);
+        when(connection.login()).thenThrow(new AniDBException(AniDBException.API_KEY_MISMATCH, "key differs"));
+        NetworkIOManager manager = spy(new NetworkIOManager());
+        doReturn(true).when(manager).ping(connection);
+
+        manager.run();
+
+        verify(gui).showMessage(" key differs");
+        verify(gui, never()).kill();
+        verify(gui, never()).handleFatalError(true);
+        verify(connection).disconnect();
+    }
+
+    @Test
     void unexpectedRuntimeFailureTriggersTheFatalErrorPath() throws Exception {
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(gui.createConnection()).thenReturn(connection);
