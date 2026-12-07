@@ -213,7 +213,8 @@ public class SQLiteDatabaseManager extends DatabaseManager {
 
     /**
      * Drops the {@code key=value} parameters after a {@code '?'} that the driver takes as its own settings, such
-     * as {@code journal_mode=WAL}, keeping any other parameter in the name as the driver does.
+     * as {@code journal_mode=WAL}, keeping any other parameter in the name as the driver does. The driver reads the
+     * parameters last to first and keeps them in that order, so {@code a.db?x=1&y=2} opens {@code a.db?y=2&x=1}.
      */
     private static String withoutDriverSettings(String address) {
         int queryIndex = address.indexOf('?');
@@ -222,8 +223,9 @@ public class SQLiteDatabaseManager extends DatabaseManager {
         }
         StringBuilder kept = new StringBuilder(address.substring(0, queryIndex));
         int keptParameters = 0;
-        for (String parameter : address.substring(queryIndex + 1).split("&")) {
-            String trimmed = parameter.trim();
+        String[] parameters = address.substring(queryIndex + 1).split("&");
+        for (int index = parameters.length - 1; index >= 0; index--) {
+            String trimmed = parameters[index].trim();
             if (trimmed.isEmpty()) {
                 continue;
             }

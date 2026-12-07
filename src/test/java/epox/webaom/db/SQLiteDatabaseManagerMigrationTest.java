@@ -345,6 +345,8 @@ class SQLiteDatabaseManagerMigrationTest {
                 "jdbc:sqlite:" + folder + "/setting.db?journal_mode=WAL",
                 "jdbc:sqlite:" + folder + "/unknown.db?colour=blue",
                 "jdbc:sqlite:" + folder + "/mixed.db?journal_mode=WAL&colour=blue",
+                "jdbc:sqlite:" + folder + "/catalog.db?region=eu&edition=tv",
+                "jdbc:sqlite:" + folder + "/three.db?a=1&journal_mode=WAL&b=2&&c=3",
                 "JDBC:SQLITE:" + folder + "/upper.db",
                 "jdbc:sqlite:file:" + folder + "/uri?.db",
                 "jdbc:sqlite:file:" + folder + "/uri-setting.db?mode=rwc")) {
