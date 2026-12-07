@@ -43,16 +43,16 @@ class LaunchedCommandTest {
 
     @Test
     void aJarElsewhereIsNamedByItsFullPath() {
-        assertEquals(
-                "java -jar /opt/webaom/webaom-2.7.0-full.jar",
-                LaunchedCommand.resolve(Map.of(), null, Path.of("/opt/webaom/webaom-2.7.0-full.jar"), HOME));
+        Path jar = Path.of("/opt/webaom/webaom-2.7.0-full.jar");
+
+        assertEquals("java -jar " + jar.toAbsolutePath(), LaunchedCommand.resolve(Map.of(), null, jar, HOME));
     }
 
     @Test
     void aPathWithSpacesIsQuoted() {
-        assertEquals(
-                "java -jar \"/srv/my tools/webaom-2.7.0-lite.jar\"",
-                LaunchedCommand.resolve(Map.of(), null, Path.of("/srv/my tools/webaom-2.7.0-lite.jar"), HOME));
+        Path jar = Path.of("/srv/my tools/webaom-2.7.0-lite.jar");
+
+        assertEquals("java -jar \"" + jar.toAbsolutePath() + "\"", LaunchedCommand.resolve(Map.of(), null, jar, HOME));
     }
 
     @Test
@@ -117,10 +117,11 @@ class LaunchedCommandTest {
 
     @Test
     void aNativeLauncherOffPathIsNamedByItsFullPath() {
+        String launcher = "/Applications/WebAOM.app/Contents/MacOS/WebAOM";
+
         assertEquals(
-                "/Applications/WebAOM.app/Contents/MacOS/WebAOM",
-                LaunchedCommand.resolve(
-                        Map.of("PATH", "/usr/bin"), "/Applications/WebAOM.app/Contents/MacOS/WebAOM", null, HOME));
+                Path.of(launcher).toAbsolutePath().toString(),
+                LaunchedCommand.resolve(Map.of("PATH", "/usr/bin"), launcher, null, HOME));
     }
 
     @Test

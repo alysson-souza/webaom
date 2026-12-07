@@ -39,6 +39,8 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class CliTest {
@@ -111,7 +113,7 @@ class CliTest {
         assertEquals(0, invocation.exitCode());
         assertTrue(invocation.err().contains("Hashing 2 files."), invocation.err());
         assertFalse(invocation.err().contains("one.mkv"), invocation.err());
-        assertFalse(invocation.err().contains("\r"), invocation.err());
+        assertFalse(invocation.err().replace(System.lineSeparator(), "\n").contains("\r"), invocation.err());
     }
 
     @Test
@@ -1278,6 +1280,7 @@ class CliTest {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "Windows file names can't contain a line break")
     void filesFromStandardInputCanBeNulSeparated() throws Exception {
         Path first = Files.writeString(temporaryDirectory.resolve("line\nbreak.mkv"), "abc");
         Path second = Files.writeString(temporaryDirectory.resolve("second.mkv"), "def");

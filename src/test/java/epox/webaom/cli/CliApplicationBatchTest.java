@@ -202,7 +202,7 @@ class CliApplicationBatchTest {
         assertTrue(err.toString().contains("\rIdentifying 1/1 | ep07.mkv | hashing 100% ("), err.toString());
         assertTrue(err.toString().contains("\rIdentifying 1/1 | ep07.mkv | querying AniDB"), err.toString());
         assertTrue(err.toString().contains("1 file, 0 failed or unknown"), err.toString());
-        assertTrue(!out.toString().contains("\r"), out.toString());
+        assertTrue(!out.toString().replace(System.lineSeparator(), "\n").contains("\r"), out.toString());
     }
 
     @Test

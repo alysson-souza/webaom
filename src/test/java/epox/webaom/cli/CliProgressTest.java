@@ -129,7 +129,7 @@ class CliProgressTest {
         }
 
         String written = err.toString();
-        assertFalse(written.contains("\r"), written);
+        assertFalse(written.replace(System.lineSeparator(), "\n").contains("\r"), written);
         assertFalse(written.contains("waiting"), written);
         assertTrue(written.startsWith("Planning 500 files." + System.lineSeparator()), written);
         assertTrue(written.contains("Planning 16/500, elapsed 1m" + System.lineSeparator()), written);

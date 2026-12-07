@@ -33,6 +33,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class SQLiteDatabaseManagerMigrationTest {
@@ -308,7 +310,7 @@ class SQLiteDatabaseManagerMigrationTest {
     void fileUrlWithAnEncodedSpaceNamesTheFileSQLiteOpens() throws Exception {
         Path dbPath = tempDir.resolve("test library.db");
         createFutureVersionDatabase(dbPath, 9);
-        String url = "jdbc:sqlite:" + dbPath.toUri().toString().replace("file:/", "file:///");
+        String url = "jdbc:sqlite:" + dbPath.toUri();
         assertTrue(url.contains("%20"), url);
 
         assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
@@ -325,7 +327,7 @@ class SQLiteDatabaseManagerMigrationTest {
     void fileUrlDecodesEachValidEscapeAndKeepsAStrayPercentSignAsSQLiteDoes() throws Exception {
         Path dbPath = tempDir.resolve("100% done%.db");
         createFutureVersionDatabase(dbPath, 9);
-        String url = "jdbc:sqlite:file://" + tempDir.toAbsolutePath() + "/100%25%20done%.db";
+        String url = "jdbc:sqlite:file://" + tempDir.toUri().getRawPath() + "100%25%20done%.db";
 
         assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
         assertEquals(dbPath.toAbsolutePath().normalize(), SQLiteDatabaseManager.databaseFile(url));
@@ -340,16 +342,20 @@ class SQLiteDatabaseManagerMigrationTest {
     @Test
     void databaseFileIsTheFileTheDriverOpensForEachFormOfAddress() throws Exception {
         String folder = tempDir.toAbsolutePath().toString();
-        for (String url : List.of(
-                "jdbc:sqlite:" + folder + "/question?.db",
+        List<String> urls = new java.util.ArrayList<>(List.of(
                 "jdbc:sqlite:" + folder + "/setting.db?journal_mode=WAL",
                 "jdbc:sqlite:" + folder + "/unknown.db?colour=blue",
                 "jdbc:sqlite:" + folder + "/mixed.db?journal_mode=WAL&colour=blue",
                 "jdbc:sqlite:" + folder + "/catalog.db?region=eu&edition=tv",
                 "jdbc:sqlite:" + folder + "/three.db?a=1&journal_mode=WAL&b=2&&c=3",
                 "JDBC:SQLITE:" + folder + "/upper.db",
-                "jdbc:sqlite:file:" + folder + "/uri?.db",
-                "jdbc:sqlite:file:" + folder + "/uri-setting.db?mode=rwc")) {
+                "jdbc:sqlite:file:" + folder + "/uri-setting.db?mode=rwc"));
+        if (java.io.File.separatorChar != '\\') {
+            // Windows file names can't contain '?'.
+            urls.add("jdbc:sqlite:" + folder + "/question?.db");
+            urls.add("jdbc:sqlite:file:" + folder + "/uri?.db");
+        }
+        for (String url : urls) {
             Path opened;
             try (Connection connection = DriverManager.getConnection(url);
                     Statement statement = connection.createStatement();
@@ -384,17 +390,18 @@ class SQLiteDatabaseManagerMigrationTest {
 
     @Test
     void fileUrlWithAnAuthorityOtherThanLocalhostIsLeftForTheDriverToReject() {
-        String url = "jdbc:sqlite:file://remotehost" + tempDir.toAbsolutePath() + "/absent.db";
+        String folder = tempDir.toUri().getRawPath();
+        String url = "jdbc:sqlite:file://remotehost" + folder + "absent.db";
 
         assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
         assertNull(SQLiteDatabaseManager.databaseFile(url));
         assertEquals(
                 tempDir.resolve("present.db").toAbsolutePath().normalize(),
-                SQLiteDatabaseManager.databaseFile(
-                        "jdbc:sqlite:file://localhost" + tempDir.toAbsolutePath() + "/present.db"));
+                SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file://localhost" + folder + "present.db"));
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "the folder is locked with POSIX permissions")
     void databaseInAFolderThatCannotBeSearchedIsNotTakenForMissing() throws Exception {
         Path folder = Files.createDirectory(tempDir.resolve("locked"));
         Path dbPath = folder.resolve("webaom.db");
