@@ -259,14 +259,18 @@ public final class AppContext {
             gui.saveOptions(o);
             if (!AppContext.opt.equals(o)) {
                 if (o.getBoolean(Options.BOOL_AUTO_SAVE)) {
-                    o.saveToFile();
+                    if (!savedOrLeftUnsaved(o)) {
+                        return false;
+                    }
                 } else {
                     String dialogTitle = "The options has changed";
                     String dialogMessage = "Do you want to save them?";
                     int response = showYesNoCancelDialog(dialogTitle, dialogMessage);
                     switch (response) {
                         case 0:
-                            o.saveToFile();
+                            if (!savedOrLeftUnsaved(o)) {
+                                return false;
+                            }
                             break;
                         case -1:
                         case 2:
@@ -281,6 +285,24 @@ public final class AppContext {
         gui.reset();
         gui.shutdown();
         return true;
+    }
+
+    /**
+     * Saves the options before closing. Returns false, keeping the window open, when the user cancels at the
+     * first save's location prompt, or when the options can't be written and the user doesn't close without them.
+     */
+    private static boolean savedOrLeftUnsaved(Options options) {
+        return switch (options.saveToFileWithResult()) {
+            case SAVED -> true;
+            case CANCELLED -> false;
+            case CONFLICT, FAILED ->
+                confirm(
+                        "Options not saved",
+                        "The options could not be saved to\n" + options.getFilePath()
+                                + "\n\nClose without saving them?",
+                        "Close",
+                        "Cancel");
+        };
     }
 
     public static void setFont(String f) {

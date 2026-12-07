@@ -21,12 +21,21 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import epox.webaom.db.DatabaseManager;
+import epox.webaom.ui.MainPanel;
 import epox.webaom.util.PlatformPaths;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class AppContextTest {
@@ -194,6 +203,60 @@ class AppContextTest {
             AppContext.opt = previousOptions;
             AppContext.dio = previousDiskIo;
             AppContext.nio = previousNetworkIo;
+        }
+    }
+
+    @Test
+    void closingKeepsTheWindowOpenWhenTheFirstSaveIsCancelledAtTheLocationPrompt() {
+        Options options = new Options(tempDir.resolve("first-run").resolve("config"));
+        options.setBoolean(Options.BOOL_AUTO_SAVE, true);
+
+        // Headless, the location prompt answers Cancel.
+        assertFalse(closeWithAChangedTheme(options));
+        assertFalse(Files.exists(tempDir.resolve("first-run").resolve("config")));
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void closingKeepsTheWindowOpenWhenTheOptionsCannotBeWrittenUnlessTheUserClosesWithoutThem() throws Exception {
+        Path folder = Files.createDirectory(tempDir.resolve("read-only"));
+        Path config = folder.resolve("config");
+        Options stored = new Options(config);
+        stored.setBoolean(Options.BOOL_AUTO_SAVE, true);
+        assertTrue(stored.saveToFileUnchecked());
+        Options options = new Options(config);
+        assertTrue(options.loadFromFileQuietly());
+        Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-xr-xr-x"));
+        try {
+            // Headless, "Close without saving them?" answers Cancel.
+            assertFalse(closeWithAChangedTheme(options));
+        } finally {
+            Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+    }
+
+    /** Runs the close button's shutdown with a theme changed in this session; returns whether it closed. */
+    private static boolean closeWithAChangedTheme(Options options) {
+        Options previousOptions = AppContext.opt;
+        MainPanel previousGui = AppContext.gui;
+        MainPanel gui = mock(MainPanel.class);
+        doAnswer(invocation -> {
+                    invocation.<Options>getArgument(0).setString(Options.STR_THEME_DARK, "Catppuccin Mocha");
+                    return null;
+                })
+                .when(gui)
+                .saveOptions(any(Options.class));
+        AppContext.opt = options;
+        AppContext.gui = gui;
+        try {
+            boolean closed = AppContext.shutdown(true);
+            if (!closed) {
+                verify(gui, never()).shutdown();
+            }
+            return closed;
+        } finally {
+            AppContext.opt = previousOptions;
+            AppContext.gui = previousGui;
         }
     }
 }

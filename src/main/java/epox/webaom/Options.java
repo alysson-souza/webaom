@@ -118,6 +118,8 @@ public class Options {
         SAVED,
         /** A key changed here was also changed in the file since it was read; nothing was written. */
         CONFLICT,
+        /** The user declined the location shown before the first save; nothing was written. */
+        CANCELLED,
         FAILED
     }
 
@@ -230,7 +232,12 @@ public class Options {
      * both here and in the file takes the value set here.
      */
     public boolean saveToFile() {
-        return saveToFile(true, false) == SaveResult.SAVED;
+        return saveToFileWithResult() == SaveResult.SAVED;
+    }
+
+    /** Saves options as {@link #saveToFile()} does, telling a declined first-save location from a failure. */
+    public SaveResult saveToFileWithResult() {
+        return saveToFile(true, false);
     }
 
     /** Saves options as {@link #saveToFile()} does, without the first-run location confirmation dialog. */
@@ -251,7 +258,7 @@ public class Options {
                 && confirmLocation
                 && !AppContext.confirm(
                         "Warning", "Options will be stored here:\n" + getFilePath(), "Continue", "Cancel")) {
-            return SaveResult.FAILED;
+            return SaveResult.CANCELLED;
         }
         try {
             Path savePath = resolveSavePath(optionsFile.toPath());
