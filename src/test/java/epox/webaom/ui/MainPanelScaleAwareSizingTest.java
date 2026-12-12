@@ -32,6 +32,9 @@ import epox.webaom.Rules;
 import epox.webaom.db.DatabaseManager;
 import java.awt.Font;
 import java.awt.event.ActionListener;
+import java.beans.PropertyChangeListener;
+import java.util.HashMap;
+import java.util.Map;
 import javax.swing.Timer;
 import javax.swing.UIManager;
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +44,14 @@ import org.junit.jupiter.api.Test;
 
 @Tag("ui")
 class MainPanelScaleAwareSizingTest {
+    // AppContext.setFont changes Swing defaults for every window. A null original means the theme supplies it.
+    private final Map<String, Object> fontOverrides = new HashMap<>();
+    private final PropertyChangeListener recordFontChanges = event -> {
+        if (event.getNewValue() instanceof Font && !fontOverrides.containsKey(event.getPropertyName())) {
+            fontOverrides.put(event.getPropertyName(), event.getOldValue());
+        }
+    };
+
     private Options originalOptions;
     private FileHandler originalFileHandler;
     private Rules originalRules;
@@ -76,10 +87,13 @@ class MainPanelScaleAwareSizingTest {
         AppContext.jobCounter = new JobCounter();
         AppContext.databaseManager = mock(DatabaseManager.class);
         AppContext.font = "";
+        UIManager.getDefaults().addPropertyChangeListener(recordFontChanges);
     }
 
     @AfterEach
     void tearDown() {
+        UIManager.getDefaults().removePropertyChangeListener(recordFontChanges);
+        fontOverrides.forEach(UIManager::put);
         AppContext.opt = originalOptions;
         AppContext.fileHandler = originalFileHandler;
         AppContext.rules = originalRules;

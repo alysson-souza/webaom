@@ -54,13 +54,7 @@ class HyperlinkBuilderTest {
             assertTrue(ThemeColorSupport.contrastRatio(HyperlinkBuilder.resolveNameColor(), Color.WHITE) >= 4.5);
             assertTrue(ThemeColorSupport.contrastRatio(HyperlinkBuilder.resolveNumberColor(), Color.WHITE) >= 4.5);
         } finally {
-            previousValues.forEach((key, value) -> {
-                if (value == null) {
-                    UIManager.getDefaults().remove(key);
-                } else {
-                    UIManager.put(key, value);
-                }
-            });
+            previousValues.forEach(UIManager::put);
         }
     }
 
@@ -76,8 +70,8 @@ class HyperlinkBuilderTest {
             "TextArea.foreground",
             "Label.foreground"
         }) {
-            previous.put(key, UIManager.get(key));
-            UIManager.put(key, key.endsWith("background") ? background : foreground);
+            // Save only the previous override. Restoring a theme default as an override pins it across themes.
+            previous.put(key, UIManager.put(key, key.endsWith("background") ? background : foreground));
         }
         return previous;
     }
