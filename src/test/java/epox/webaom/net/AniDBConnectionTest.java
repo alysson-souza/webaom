@@ -160,6 +160,21 @@ class AniDBConnectionTest {
     }
 
     @Test
+    void aSecondSessionRejectionStopsTheBatchInsteadOfFailingOneFile() throws Exception {
+        TestConnection connection = connection(settings(false));
+        connection.set("user", "password", null);
+        connection.respond(response("506 INVALID SESSION"));
+        connection.respond(response("200 abcde LOGIN ACCEPTED"));
+        connection.respond(response("501 LOGIN FIRST"));
+
+        AniDBException failure = assertThrows(AniDBException.class, () -> connection.send("FILE", "fid=1", true));
+
+        assertTrue(failure.is(AniDBException.ANIDB_SERVER_ERROR));
+        assertFalse(connection.isLoggedIn());
+        assertEquals(3, connection.commands.size());
+    }
+
+    @Test
     void acceptedLoginStoresOnlyTheFiveCharacterSessionPrefix() throws Exception {
         TestConnection connection = connection(settings(true));
         connection.set("user", "password", null);

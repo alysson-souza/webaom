@@ -529,12 +529,14 @@ public class MainPanel extends JPanel
     }
 
     public void setNetworkIoEnabled(boolean enabled) {
+        // A temporary lockout disables the button, but the worker still disconnected.
+        if (!enabled) {
+            isNetworkIoRunning = false;
+            toolbarButtons[BUTTON_CONNECTION].setText(LABEL_NETWORK_IO_ENABLE);
+        }
         if (!isKilled()) {
             if (enabled) {
                 toolbarButtons[BUTTON_CONNECTION].setText(LABEL_NETWORK_IO_DISABLE);
-            } else {
-                toolbarButtons[BUTTON_CONNECTION].setText(LABEL_NETWORK_IO_ENABLE);
-                isNetworkIoRunning = false;
             }
             toolbarButtons[BUTTON_CONNECTION].setEnabled(true);
         }

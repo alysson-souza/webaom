@@ -684,8 +684,20 @@ class MainPanelBehaviorTest {
         assertFalse(panel.isNetworkIoOk());
         assertTrue(buttons[4].isEnabled());
 
-        panel.handleFatalError(true);
-        fire(panel.unfreezeTimer);
+        runtime.credentialsAvailable = true;
+        SwingUtilities.invokeAndWait(() -> {
+            buttons[4].doClick();
+            panel.setNetworkIoEnabled(true);
+            panel.kill();
+            panel.handleFatalError(true);
+            panel.setNetworkIoEnabled(false);
+            panel.networkIoThread = null;
+            assertFalse(buttons[4].isEnabled());
+            fire(panel.unfreezeTimer);
+            assertEquals("Login", buttons[4].getText());
+            buttons[4].doClick();
+        });
+        assertEquals(List.of("NetIO", "NetIO"), runtime.threadNames);
         assertFalse(panel.unfreezeTimer.isRunning());
         fire(panel.progressTimer);
         fire(panel.guiUpdateTimer);
@@ -714,6 +726,7 @@ class MainPanelBehaviorTest {
     private static final class RecordingRuntime implements MainPanelRuntime {
         private final List<String> threadNames = new ArrayList<>();
         private final List<String> openedUrls = new ArrayList<>();
+        private boolean credentialsAvailable;
 
         @Override
         public Timer createTimer(int delayMs, ActionListener listener) {
@@ -728,7 +741,7 @@ class MainPanelBehaviorTest {
 
         @Override
         public boolean requestCredentials() {
-            return false;
+            return credentialsAvailable;
         }
 
         @Override

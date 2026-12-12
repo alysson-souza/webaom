@@ -485,12 +485,21 @@ public class AniDBConnection implements ActionListener {
         while (timeoutCount++ < settings.maxTimeouts && !shutdown) {
             try {
                 response = sendWithSession(operation, param, wait);
-                if (response != null
-                        && !operation.equals("LOGOUT")
-                        && (response.code == AniDBConnectionResponse.LOGIN_FIRST
-                                || response.code == AniDBConnectionResponse.INVALID_SESSION)) {
-                    login();
+                if (!operation.equals("LOGOUT") && sessionRejected(response)) {
+                    authenticated = false;
+                    session = null;
+                    if (operation.equals("AUTH") || !login()) {
+                        throw new AniDBException(
+                                AniDBException.ANIDB_SERVER_ERROR, "Could not renew the AniDB session.");
+                    }
                     response = sendWithSession(operation, param, wait);
+                    if (sessionRejected(response)) {
+                        authenticated = false;
+                        session = null;
+                        throw new AniDBException(
+                                AniDBException.ANIDB_SERVER_ERROR,
+                                "AniDB rejected the renewed session. Try again later.");
+                    }
                 }
                 aniDBSilent = false;
                 return response;
@@ -514,6 +523,12 @@ public class AniDBConnection implements ActionListener {
         }
         aniDBSilent = true;
         throw new AniDBException(AniDBException.ANIDB_UNREACHABLE, getLastError());
+    }
+
+    private static boolean sessionRejected(AniDBConnectionResponse response) {
+        return response != null
+                && (response.code == AniDBConnectionResponse.LOGIN_FIRST
+                        || response.code == AniDBConnectionResponse.INVALID_SESSION);
     }
 
     private AniDBConnectionResponse sendWithSession(String operation, String param, boolean wait)

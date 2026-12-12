@@ -206,6 +206,21 @@ class NetworkIOManagerTest {
     }
 
     @Test
+    void serverErrorAtLoginLeavesDesktopWorkAndRetriesAvailable() throws Exception {
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(connection.login())
+                .thenThrow(new AniDBException(AniDBException.ANIDB_SERVER_ERROR, "600 INTERNAL SERVER ERROR"));
+
+        connectedManager(connection).run();
+
+        verify(gui).showMessage(org.mockito.ArgumentMatchers.contains("Try logging in again later"));
+        verify(gui, never()).kill();
+        verify(gui, never()).handleFatalError(true);
+        verify(gui).setNetworkIoEnabled(false);
+        verify(connection).disconnect();
+    }
+
+    @Test
     void encryptionFailureDoesNotTriggerTheFatalErrorPath() throws Exception {
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(gui.createConnection()).thenReturn(connection);

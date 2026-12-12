@@ -58,10 +58,11 @@ public class NetworkIOManager implements Runnable {
             if (lock != null) {
                 runSession(lock);
             }
+        } finally {
+            AppContext.gui.networkIoThread = null;
+            AppContext.gui.setNetworkIoOptionsEnabled(true);
+            AppContext.gui.setNetworkIoEnabled(false);
         }
-        AppContext.gui.setNetworkIoOptionsEnabled(true);
-        AppContext.gui.setNetworkIoEnabled(false);
-        AppContext.gui.networkIoThread = null;
     }
 
     /** Takes the per-user AniDB lock, or reports why not and returns null. */
@@ -95,12 +96,17 @@ public class NetworkIOManager implements Runnable {
                     if (isExpectedShutdownException(e)) {
                         cleanCurrentJob("Interrupted during shutdown");
                     } else {
-                        e.printStackTrace();
+                        LOGGER.log(Level.FINE, "AniDB session ended", e);
                         String message = e.getMessage();
+                        if (e.is(AniDBException.ANIDB_SERVER_ERROR)) {
+                            message = "AniDB reported a server error (" + message + "). Try logging in again later.";
+                        }
                         timedOut = message.contains("TIME OUT");
                         AppContext.gui.status1(message);
                         AppContext.gui.showMessage(" " + message);
-                        if (!e.is(AniDBException.ENCRYPTION) && !e.is(AniDBException.API_KEY_MISMATCH)) {
+                        if (!e.is(AniDBException.ANIDB_SERVER_ERROR)
+                                && !e.is(AniDBException.ENCRYPTION)
+                                && !e.is(AniDBException.API_KEY_MISMATCH)) {
                             AppContext.gui.kill();
                             AppContext.gui.handleFatalError(true);
                         }
