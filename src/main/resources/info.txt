@@ -1,37 +1,72 @@
 WebAOM!
 
 Unreleased
-*On Linux, drag files and folders from SMB shares in Dolphin using optional KIO Fuse support.
-*Saved jobs from SMB shares remember their network locations and can reconnect when the share's local path changes.
-*The job list has a new Title column that shows the anime, episode and group once a file is identified, and the filename before that. New setups show Title and Status by default.
-*Hover over a job to see its full path. Long paths are shortened from the start, so the filename stays visible.
-*Files being hashed show a progress bar.
-*Right-click a column header to choose columns, or pick Reset Columns to return to the default layout.
-*Command line: new `process` command does what Start does in the desktop app. It identifies each file, adds it to MyList, then renames and moves it by your rules. The preview can save identifications. It asks before changing files or MyList in a terminal. In scripts, add `--apply` to make changes.
-*Command line: new `jobs` command lists, shows and removes the files in the desktop app's Jobs list, without going online.
-*Command line: set WebAOM up without the desktop app. `login` checks your login with AniDB before saving it and can read the password from a file, so it never appears on the command line. There are also new `logout`, `rules set` and `config get` / `config set` commands.
-*Command line: long runs show what they are doing and how long is left, print each result as soon as it is ready, and stop cleanly on Ctrl-C, saying what was finished and the command to run again.
-*Command line: read the files to work on from a list or another program with `--files-from`, and get `doctor`, `config` and `rules check` as JSON for scripts.
-*Command line: exit codes now say why a run stopped: 3 means try again later, 4 means something needs fixing first, and 5 means AniDB has banned you for now. Scripts that check for 1 or 2 may need updating.
-*Command line: `mylist add` no longer overwrites MyList entries you already have. Options such as `--watched` change only that field.
-*Command line: `rename` moves files into another folder only with `--move`, and renames a symlink itself instead of the file it points to. Use `--follow-links` to rename the linked files, as before.
-*Command line: before renaming anything, `rename --apply` checks the whole batch. Two files that would get the same name are both left alone, and a file that changed after the plan was made stays in place and is reported as failed.
-*The Windows installer adds `webaom-cli` to PATH, and the Debian package adds a `webaom` command.
-*WebAOM now always waits at least 4 seconds between AniDB requests, and only one copy of WebAOM talks to AniDB at a time, so the desktop app and command line share the same request limit. A run that does get banned stops straight away.
-*Your saved AniDB login no longer stops working after a system update.
-*Saving settings no longer undoes changes that another WebAOM window or command saved in the meantime.
-*WebAOM now notices when a file is replaced by a different one of the same size. The database is upgraded automatically, after which older versions of WebAOM can't open it. Commands that only read, such as `doctor` and `jobs list`, leave the database as it is.
-*Starting WebAOM on a computer with no screen, such as a NAS over SSH, shows the command-line help instead of an error.
-*Rename and move rules no longer stop working without a message when they contain letters such as "ß" or a `// comment` after FAIL or FINISH, as in the README's example.
-*Fixed AniDB replies sometimes being matched to the wrong request, which could give one file another file's details. Very long sessions no longer fail every reply, and Keep-Alive pings now go out on time.
-*Files that AniDB couldn't look up because of a server error, or that couldn't be added to MyList, are marked failed so they can be tried again. Before, they were reported as unknown or finished.
-*Desktop app: renaming a file takes along only its own subtitles and keeps their language tag, such as ".en". Before, "Show - 10.srt" could be renamed along with "Show - 1".
-*Desktop app: completion and missing episodes in the alternate view are now right for anime that are still airing or have no known episode count.
-*When the API key saved in WebAOM no longer matches the one in your AniDB profile, for example after changing it on AniDB, WebAOM now says so instead of reporting a timed-out connection. On the command line this exits with 4, since trying again later will not help. `login --help` now explains what the API key is for.
-*Desktop app: on macOS, quitting with Cmd-Q, from the menu or from the Dock now saves your settings as closing the window does. Before, changes such as a new theme or a saved password were lost.
-*Desktop app: on macOS with Appearance set to Auto, the dark theme of your theme pair is now used while macOS is dark. Before, WebAOM always took Auto for light. Switching from Dark back to Light now changes the theme back too.
-*Desktop app: when your settings can't be saved on closing, WebAOM now asks whether to close without them instead of closing anyway. An empty port field no longer stops the window from closing or WebAOM from connecting; it now means the default port.
-*Many smaller fixes, including titles cut short at codes such as `&#12`, log lines containing `<` or `&`, `!watched` with an ed2k link, and settings set to the word `null` or containing control characters.
+* Back up your database before starting this version of WebAOM.
+  Older versions cannot open the database after the automatic upgrade.
+  Even --dry-run can trigger the upgrade when it saves file identifications.
+  "doctor" and "jobs list" leave the database unchanged.
+
+Desktop
+
+* The new Title column shows the filename until a match is found, then the
+  anime, episode and group. New setups show Title and Status.
+* Right-click a column header to choose columns or reset the layout.
+* Hover over a job to see its full path. Shortened paths keep the filename.
+* The Jobs list shows hashing progress for each file.
+* On Linux, drag files and folders from SMB shares in Dolphin with KIO Fuse.
+  Saved jobs can reconnect when the mount path changes.
+* Renaming keeps subtitle language tags and leaves other queued episodes alone.
+* The Alt tab now counts episodes correctly for ongoing series and series
+  with no announced episode total.
+* On macOS, Auto appearance now follows the system theme. Quitting with Cmd-Q,
+  the menu or the Dock saves your settings.
+* WebAOM asks before closing if saving fails. Blank ports use their defaults.
+* You can retry login after a temporary AniDB error without restarting.
+
+Command line
+
+* The Windows installer adds "webaom-cli" to PATH. Debian installs "webaom".
+  With no arguments and no display, WebAOM shows help.
+* "process" identifies files and previews MyList updates, renames and moves
+  using your desktop settings. It asks for confirmation in a terminal.
+  Use --dry-run to preview without a prompt or --apply to run unattended.
+* Renaming requires active rules. Run "rules edit" to enable the example
+  or write your own. A fresh setup leaves filenames unchanged.
+* "process" uses move rules when renaming is on. "rename" requires --move
+  to change folders. Use --follow-links to rename a symlink's target.
+* Conflicting destinations stop the batch before any moves or MyList updates.
+  Files changed since the preview stay in place and are reported as failed.
+* "jobs list" and "jobs show" work offline. "jobs forget" removes a job from
+  the list without deleting the file or changing your AniDB MyList.
+* "login" checks credentials before saving and accepts --password-file.
+  "logout" clears the saved password and API key.
+* Manage settings with "config keys", "config get" and "config set".
+  Import rules with "rules set".
+* "mylist add" preserves existing entries unless you specify fields to change.
+  "mylist status" works offline.
+* Read paths with --files-from and use -0 for NUL separators.
+* Stream results with --format jsonl. "doctor", "config" and "rules check"
+  also support JSON and JSONL.
+* Long runs show time estimates. Ctrl-C reports progress and how to retry.
+* Check your scripts for new exit codes. Code 3 means retry later, 4 requires
+  action, 5 signals a temporary AniDB ban and 130 means cancellation.
+
+Other fixes
+
+* WebAOM detects replacements by size and modification time. If both stayed
+  the same, use "identify --refresh".
+* The desktop app and command line share a limit of one AniDB request
+  every four seconds. A temporary ban stops the run.
+* Fixed mismatched AniDB replies and delayed Keep-Alive pings in long runs.
+* AniDB server errors now show as failed lookups instead of unknown files.
+  You can also see when a MyList update failed and retry it.
+* WebAOM warns when the saved API key appears to differ from your AniDB key.
+* Saved logins survive system updates. Saving settings preserves unrelated
+  changes made in another window or on the command line.
+* Rules now handle letters such as ß and trailing // comments. Error messages
+  identify the affected file and rule.
+* Fixed truncated titles, special characters in logs, the !watched command
+  with ed2k links and settings containing the word "null".
 
 2.6.0 2026.08.29
 *Downloads are around 60% smaller: installers are now about 40 MB instead of 100 MB.
