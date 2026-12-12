@@ -18,6 +18,7 @@ package epox.webaom.db;
 
 import epox.webaom.util.PlatformPaths;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
  * Factory for creating the appropriate DatabaseManager based on connection string.
@@ -36,22 +37,26 @@ public final class DatabaseManagerFactory {
         if (connectionString == null || connectionString.isEmpty()) {
             return createEmbedded();
         }
+        Supplier<DatabaseManager> constructor = constructorFor(connectionString);
+        return constructor == null ? null : constructor.get();
+    }
 
+    private static Supplier<DatabaseManager> constructorFor(String connectionString) {
         String lowerCase = connectionString.toLowerCase(Locale.ROOT);
 
         if (lowerCase.startsWith("jdbc:sqlite:")) {
-            return new SQLiteDatabaseManager();
+            return SQLiteDatabaseManager::new;
         } else if (lowerCase.startsWith("jdbc:postgresql:")) {
-            return new PostgreSQLDatabaseManager();
+            return PostgreSQLDatabaseManager::new;
         } else if (lowerCase.startsWith("jdbc:mysql:")) {
-            return new MySQLDatabaseManager();
+            return MySQLDatabaseManager::new;
         }
         return null;
     }
 
     /** Whether this explicit connection string names a database type {@link #create} supports. */
     public static boolean isSupported(String connectionString) {
-        return connectionString != null && !connectionString.isEmpty() && create(connectionString) != null;
+        return connectionString != null && constructorFor(connectionString) != null;
     }
 
     /**

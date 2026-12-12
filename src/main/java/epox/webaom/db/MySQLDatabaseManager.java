@@ -27,14 +27,6 @@ import java.sql.Statement;
  */
 public class MySQLDatabaseManager extends DatabaseManager {
 
-    static {
-        try {
-            Class.forName("com.mysql.jdbc.Driver");
-        } catch (ClassNotFoundException e) {
-            throw new RuntimeException("MySQL JDBC driver not found", e);
-        }
-    }
-
     /**
      * SQL files for MySQL.
      * Index 0 = schema, Index 1-8 = migrations from version (index-1) to version index.
@@ -69,6 +61,7 @@ public class MySQLDatabaseManager extends DatabaseManager {
 
     @Override
     protected Connection openConnection() throws SQLException {
+        requireExternalDriver("com.mysql.cj.jdbc.Driver", "MySQL");
         if (password != null) {
             return DriverManager.getConnection(connectionUrl, username, password);
         }

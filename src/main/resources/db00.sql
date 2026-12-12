@@ -57,6 +57,7 @@ CREATE TABLE ftb
     time       timestamp    NOT NULL default CURRENT_TIMESTAMP,
     sublang    varchar(255) NOT NULL,
     dublang    varchar(255) NOT NULL,
+    ext        varchar(16)           DEFAULT '',
     PRIMARY KEY (fid)
 );
 CREATE TABLE utb
@@ -87,7 +88,7 @@ CREATE TABLE jtb
     sha1   varchar(40)           default NULL,
     tth    varchar(39)           default NULL,
     crc32  varchar(8)            default NULL,
-    size   integer      NOT NULL,
+    size   bigint       NOT NULL,
     uid    integer      NOT NULL,
     lid    integer      NOT NULL,
     time   timestamp    NOT NULL default CURRENT_TIMESTAMP,

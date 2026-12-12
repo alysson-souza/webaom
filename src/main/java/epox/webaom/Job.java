@@ -93,6 +93,8 @@ public class Job {
      * hashes still describe the file on disk.
      */
     public long fileModifiedTime;
+    /** A completed hash waiting to be saved. Only this can replace another job's claim on the same path. */
+    public boolean hashVerified;
 
     public File currentFile;
     public File targetFile;

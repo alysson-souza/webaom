@@ -36,6 +36,10 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -143,6 +147,59 @@ class SQLiteDatabaseManagerCrudTest {
         int nullPathId = manager.getDirectoryId(null);
         assertTrue(nullPathId > 0);
         assertEquals(nullPathId, manager.getDirectoryId(""));
+    }
+
+    @Test
+    void aFreshExternalSchemaSupportsTheSameJobQueryAsAnUpgradedDatabase() throws Exception {
+        String url = "jdbc:sqlite:" + tempDir.resolve("external.sqlite");
+        // Execute the shared PostgreSQL/MySQL table definitions with SQLite as the local JDBC backend.
+        PostgreSQLDatabaseManager external = new PostgreSQLDatabaseManager() {
+            @Override
+            protected Connection openConnection() throws SQLException {
+                return DriverManager.getConnection(url);
+            }
+
+            @Override
+            protected Statement createStatement() throws SQLException {
+                return connection.createStatement();
+            }
+        };
+        try {
+            assertTrue(external.initialize(url), external.getSchemaFailureDetail());
+            external.shutdown();
+            assertTrue(external.initializeWithoutMigrating(url), external.getSchemaFailureDetail());
+            assertEquals(List.of(), external.readListedJobs());
+        } finally {
+            external.shutdown();
+        }
+    }
+
+    @Test
+    void postgresqlDirectoryLookupHonorsReadOnlyMode() throws Exception {
+        String url = "jdbc:sqlite:" + tempDir.resolve("nested/database/webaom.sqlite");
+        int known = manager.getDirectoryId("known");
+        manager.shutdown();
+
+        // Exercise the PostgreSQL directory lookup against the same schema without a database server.
+        PostgreSQLDatabaseManager reader = new PostgreSQLDatabaseManager() {
+            @Override
+            protected Connection openConnection() throws SQLException {
+                return DriverManager.getConnection(url);
+            }
+
+            @Override
+            protected Statement createStatement() throws SQLException {
+                return connection.createStatement();
+            }
+        };
+        assertTrue(reader.initializeWithoutMigrating(url));
+        try {
+            assertEquals(known, reader.getDirectoryId("known"));
+            assertEquals(-1, reader.getDirectoryId("unseen"));
+            assertEquals(-1, reader.getDirectoryId("unseen"), "the first lookup inserted an unseen directory");
+        } finally {
+            reader.shutdown();
+        }
     }
 
     @Test
@@ -275,6 +332,57 @@ class SQLiteDatabaseManagerCrudTest {
         Job replaced = new Job(mediaFile, Job.HASHWAIT);
         assertEquals(-1, manager.getJob(replaced, false));
         assertNull(replaced.ed2kHash);
+
+        Files.writeString(mediaFile.toPath(), "a different episode");
+        Job replacement = job(mediaFile, "replacement-hash");
+        replacement.fileModifiedTime = mediaFile.lastModified();
+        replacement.hashVerified = true;
+        assertTrue(manager.update(0, replacement, DatabaseManager.INDEX_JOB));
+        // A desktop still holding the old row may persist a status change after the CLI refresh.
+        current.setStatus(Job.FAILED, false);
+        assertTrue(manager.update(0, current, DatabaseManager.INDEX_JOB));
+        manager.getJobs();
+        assertEquals(1, AppContext.jobs.size());
+        assertEquals("replacement-hash", AppContext.jobs.array()[0].ed2kHash);
+    }
+
+    @Test
+    void aRehashSupersedesTheOldContentEvenWhenSizeAndTimeMatch() throws Exception {
+        File mediaFile = createMediaFile("replaced.mkv");
+        persistFileDependencies();
+        Job stored = job(mediaFile, "old-hash");
+        stored.fileModifiedTime = mediaFile.lastModified();
+        assertTrue(manager.update(0, stored, DatabaseManager.INDEX_JOB));
+
+        Job replacement = job(mediaFile, "new-hash");
+        replacement.fileModifiedTime = mediaFile.lastModified();
+        replacement.hashVerified = true;
+        replacement.mylistId = 99;
+        assertTrue(manager.update(0, replacement, DatabaseManager.INDEX_JOB));
+        manager.shutdown();
+        assertTrue(manager.initialize("jdbc:sqlite:" + tempDir.resolve("nested/database/webaom.sqlite")));
+
+        Job lookup = new Job(mediaFile, Job.HASHWAIT);
+        assertEquals(Job.HASHWAIT, manager.getJob(lookup, false));
+        assertEquals("new-hash", lookup.ed2kHash);
+        assertEquals(99, lookup.mylistId);
+
+        Job unknown = job(mediaFile, "unknown-hash");
+        unknown.fileModifiedTime = mediaFile.lastModified();
+        unknown.hashVerified = true;
+        unknown.anidbFile = null;
+        unknown.mylistId = 0;
+        unknown.setStatus(Job.UNKNOWN, false);
+        assertTrue(manager.update(0, unknown, DatabaseManager.INDEX_JOB));
+        manager.shutdown();
+        assertTrue(
+                manager.initializeWithoutMigrating("jdbc:sqlite:" + tempDir.resolve("nested/database/webaom.sqlite")));
+
+        Job next = new Job(mediaFile, Job.HASHWAIT);
+        assertEquals(Job.UNKNOWN, manager.getJob(next, false));
+        assertEquals("unknown-hash", next.ed2kHash);
+        assertNull(next.anidbFile);
+        assertEquals(0, next.mylistId);
     }
 
     @Test

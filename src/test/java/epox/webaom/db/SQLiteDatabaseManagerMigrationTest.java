@@ -29,6 +29,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,8 +48,14 @@ class SQLiteDatabaseManagerMigrationTest {
         createLegacyV6Database(dbPath);
 
         SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+        List<Integer> notices = new ArrayList<>();
+        manager.setSchemaUpgradeNotice(() -> notices.add(manager.getStoredSchemaVersion()));
         assertTrue(manager.initialize("jdbc:sqlite:" + dbPath));
         manager.shutdown();
+        assertEquals(List.of(6), notices);
+        assertTrue(manager.initialize("jdbc:sqlite:" + dbPath));
+        manager.shutdown();
+        assertEquals(List.of(6), notices, "an up-to-date database needs no upgrade notice");
 
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                 Statement statement = connection.createStatement()) {

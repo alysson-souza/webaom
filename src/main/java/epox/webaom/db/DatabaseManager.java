@@ -57,6 +57,8 @@ public abstract class DatabaseManager {
     public static final int INDEX_JOB = 4;
     /** Total count of cache indices (array size). */
     public static final int INDEX_COUNT = 5;
+    /** A job lookup failed. A successful lookup with no matching row returns -1. */
+    public static final int JOB_READ_FAILED = -2;
 
     /** {@link #getStoredSchemaVersion()} of a database that holds no WebAOM schema. */
     public static final int NO_SCHEMA = -1;
@@ -94,6 +96,7 @@ public abstract class DatabaseManager {
     private boolean unsupportedLegacySchemaDetected = false;
     private boolean legacySchemaUpgradeDeclined = false;
     private String schemaFailureDetail;
+    private String driverFailureDetail;
     private boolean schemaWasCreated = false;
     private int storedSchemaVersion = NO_SCHEMA;
     /** Opened by {@link #initializeWithoutMigrating}: the schema is the stored one, and nothing is written. */
@@ -101,6 +104,7 @@ public abstract class DatabaseManager {
 
     private boolean uiPromptsAvailable = true;
     private BooleanSupplier legacySchemaUpgradeConfirmationSource;
+    private Runnable schemaUpgradeNotice;
 
     // ========== Debug control ==========
 
@@ -127,6 +131,11 @@ public abstract class DatabaseManager {
      */
     public void setLegacySchemaUpgradeConfirmationSource(BooleanSupplier confirmationSource) {
         this.legacySchemaUpgradeConfirmationSource = confirmationSource;
+    }
+
+    /** Notifies the caller before an existing schema is upgraded, after any required consent. */
+    public void setSchemaUpgradeNotice(Runnable notice) {
+        schemaUpgradeNotice = notice;
     }
 
     /**
@@ -237,6 +246,9 @@ public abstract class DatabaseManager {
                 return storedSchemaVersion == NO_SCHEMA;
             }
             readOnly = true;
+            // Version alone cannot tell whether an earlier upgrade left the job tables incomplete.
+            // Check the query used by doctor, jobs and MyList without loading any library rows.
+            statement.executeQuery(jobQuery() + " and 1=0").close();
             isInitialized = true;
             log("Opened schema version " + storedSchemaVersion + " without migrating it");
             return true;
@@ -253,6 +265,7 @@ public abstract class DatabaseManager {
         unsupportedLegacySchemaDetected = false;
         legacySchemaUpgradeDeclined = false;
         schemaFailureDetail = null;
+        driverFailureDetail = null;
         schemaWasCreated = false;
         storedSchemaVersion = NO_SCHEMA;
         readOnly = false;
@@ -275,12 +288,28 @@ public abstract class DatabaseManager {
         connectionUrl = databaseString.substring(0, userIndex);
     }
 
+    /** Loads a driver only when its database is opened. The lite JAR and native apps omit external drivers. */
+    protected void requireExternalDriver(String className, String database) throws SQLException {
+        try {
+            Class.forName(className);
+        } catch (ClassNotFoundException | LinkageError failure) {
+            driverFailureDetail = "The " + database
+                    + " driver is unavailable in this build. Use the full JAR or select built-in SQLite.";
+            throw new SQLException(driverFailureDetail, failure);
+        }
+    }
+
+    /** User-facing advice when the selected database driver is unavailable. */
+    public String getDriverFailureDetail() {
+        return driverFailureDetail;
+    }
+
     protected boolean connect() {
         isConnectionReady = false;
         closeConnection();
 
         try {
-            log("Connecting to database: " + connectionUrl);
+            log("Connecting to database");
             connection = openConnection();
             statement = createStatement();
             log("Database connection established successfully");
@@ -288,7 +317,9 @@ public abstract class DatabaseManager {
             return true;
         } catch (SQLException ex) {
             log("Database connection failed: " + ex.getMessage());
-            ex.printStackTrace();
+            if (driverFailureDetail != null && uiPromptsAvailable) {
+                AppContext.dialog("Database driver unavailable", driverFailureDetail);
+            }
             return false;
         }
     }
@@ -318,7 +349,8 @@ public abstract class DatabaseManager {
             updateStatements[INDEX_GROUP] = connection.prepareStatement("update gtb set name=?,short=? where gid=?");
             updateStatements[INDEX_JOB] = connection.prepareStatement(
                     "update jtb set name=?,did=?,status=?,jobs_visible=?,alt_visible=?,md5=?,sha1=?,tth=?,crc32=?,"
-                            + "fid=?,lid=?,avxml=?,remote_uri=?,mtime=? where size=? and ed2k=?");
+                            + "fid=?,lid=?,avxml=?,remote_uri=?,mtime=case when mtime=0 and ?=0 then 0 else ? end "
+                            + "where size=? and ed2k=?");
 
             insertStatements = new PreparedStatement[INDEX_COUNT];
             insertStatements[INDEX_ANIME] = connection.prepareStatement(
@@ -364,6 +396,9 @@ public abstract class DatabaseManager {
                     return false;
                 }
 
+                if (version < getSupportedSchemaVersion() && schemaUpgradeNotice != null) {
+                    schemaUpgradeNotice.run();
+                }
                 // Apply migrations from current version to latest
                 applySchemaChanges(() -> {
                     for (int v = version + 1; v < sqlFiles.length; v++) {
@@ -443,9 +478,9 @@ public abstract class DatabaseManager {
         return true;
     }
 
-    /** Schema work that may fail part-way through. */
+    /** A database change that may fail part-way through. */
     @FunctionalInterface
-    protected interface SchemaChange {
+    protected interface DatabaseChange {
         void apply() throws SQLException;
     }
 
@@ -453,11 +488,15 @@ public abstract class DatabaseManager {
      * Runs schema work inside a transaction where the dialect supports it, so a migration that fails
      * part-way leaves nothing behind.
      */
-    protected void applySchemaChanges(SchemaChange change) throws SQLException {
+    protected void applySchemaChanges(DatabaseChange change) throws SQLException {
         if (connection == null || !supportsTransactionalSchemaChanges()) {
             change.apply();
             return;
         }
+        inTransaction(change);
+    }
+
+    private void inTransaction(DatabaseChange change) throws SQLException {
         boolean previousAutoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
         try {
@@ -789,18 +828,25 @@ public abstract class DatabaseManager {
                                 + quoteString(job.ed2kHash),
                         false);
             } else {
-                // The stored hashes describe the file only while its size and modification time are unchanged.
-                // A row stored before the time was kept has none; it is returned with the time unknown, after
-                // any row whose time matches, and the caller decides whether to re-hash.
-                int directoryId = getDirectoryId(job.currentFile.getParent());
+                // Older builds could leave two hashes matching the same path, size and time. Never
+                // guess which one is current. Prefer a verified time over a legacy NULL, but reject ties.
+                long modified = job.currentFile.lastModified();
+                String competingTime = readOnly && storedSchemaVersion < 9
+                        ? ""
+                        : " and (other.mtime=" + modified + " or (other.mtime is null and j.mtime is null))";
                 rs = query(
                         jobQuery() + " and j.size=" + job.currentFile.length() + " and j.name="
-                                + quoteString(job.currentFile.getName()) + " and j.did=" + directoryId
-                                + " and (j.mtime is null or j.mtime=" + job.currentFile.lastModified() + ")"
-                                + " order by case when j.mtime is null then 1 else 0 end",
+                                + quoteString(job.currentFile.getName()) + " and d.name="
+                                + quoteString(job.currentFile.getParent())
+                                + " and (j.mtime is null or (j.mtime>0 and j.mtime=" + modified + "))"
+                                + " and not exists (select 1 from jtb other where other.did=j.did and other.name=j.name"
+                                + " and other.size=j.size and other.ed2k<>j.ed2k" + competingTime + ")",
                         false);
             }
-            if (rs != null && rs.next()) {
+            if (rs == null) {
+                return JOB_READ_FAILED;
+            }
+            if (rs.next()) {
                 int colIndex = 1;
                 job.targetFile = new File(rs.getString(colIndex++) + File.separatorChar + rs.getString(colIndex++));
                 if (job.currentFile.equals(job.targetFile)) {
@@ -816,9 +862,10 @@ public abstract class DatabaseManager {
                 log("{ Job found: " + job + ":" + status);
                 return status;
             }
-            if (rs != null) rs.close();
+            rs.close();
         } catch (SQLException ex) {
-            ex.printStackTrace();
+            log("Error looking up a job: " + ex.getMessage());
+            return JOB_READ_FAILED;
         }
         return -1;
     }
@@ -848,10 +895,12 @@ public abstract class DatabaseManager {
     /** Reads the saved jobs, or returns null when the database cannot be queried. */
     private List<Job> readJobs() {
         log("Loading jobs from database (loadAllJobs=" + loadAllJobs + ")...");
+        // A superseded job can still be inspected by ID, but must never win the desktop's one slot per path.
+        String current = jobQuery() + " and (j.mtime is null or j.mtime>0)";
         return readJobs(
                 loadAllJobs
-                        ? jobQuery() + " ORDER BY j.time"
-                        : jobQuery() + " and (j.status!=" + Job.FINISHED + " or j.alt_visible<>0) ORDER BY j.time");
+                        ? current + " ORDER BY j.time"
+                        : current + " and (j.status!=" + Job.FINISHED + " or j.alt_visible<>0) ORDER BY j.time");
     }
 
     private synchronized List<Job> readJobs(String sql) {
@@ -881,7 +930,7 @@ public abstract class DatabaseManager {
             rs.close();
         } catch (SQLException ex) {
             log("Error loading jobs: " + ex.getMessage());
-            ex.printStackTrace();
+            return null;
         }
         return loaded;
     }
@@ -981,20 +1030,44 @@ public abstract class DatabaseManager {
             return false;
         }
         try {
-            fillPreparedStatement(1, updateStatements[entityType], entityId, dataObject, false);
-            if (updateStatements[entityType].executeUpdate() > 0) {
-                return true;
+            if (dataObject instanceof Job job && job.hashVerified) {
+                inTransaction(() -> {
+                    store(entityId, dataObject, entityType);
+                    supersedePreviousHashes(job);
+                });
+                job.hashVerified = false;
+            } else {
+                store(entityId, dataObject, entityType);
             }
+            return true;
         } catch (SQLException ex) {
-            // Update failed, try insert
+            log("Could not save database record: " + ex.getMessage());
+            return false;
         }
-        try {
+    }
+
+    private void store(int entityId, Object dataObject, int entityType) throws SQLException {
+        fillPreparedStatement(1, updateStatements[entityType], entityId, dataObject, false);
+        if (updateStatements[entityType].executeUpdate() == 0) {
             fillPreparedStatement(1, insertStatements[entityType], entityId, dataObject, true);
-            return insertStatements[entityType].executeUpdate() > 0;
-        } catch (SQLException ex) {
-            ex.printStackTrace();
+            if (insertStatements[entityType].executeUpdate() == 0) {
+                throw new SQLException("No record was inserted.");
+            }
         }
-        return false;
+    }
+
+    // Keep history by hash. Zero marks a superseded association, distinct from NULL on legacy rows
+    // whose contents can still be verified. Only the new hash may describe these bytes at this path.
+    private void supersedePreviousHashes(Job job) throws SQLException {
+        try (PreparedStatement supersede = connection.prepareStatement(
+                "update jtb set mtime=0 where did=? and name=? and (size<>? or ed2k<>?) and (mtime is null or"
+                        + " mtime<>0)")) {
+            supersede.setInt(1, job.directoryId);
+            supersede.setString(2, job.currentFile.getName());
+            supersede.setLong(3, getPersistentJobSize(job));
+            supersede.setString(4, job.ed2kHash);
+            supersede.executeUpdate();
+        }
     }
 
     private void fillPreparedStatement(
@@ -1059,6 +1132,10 @@ public abstract class DatabaseManager {
             ps.setString(paramIndex++, job.avFileInfo == null ? null : job.avFileInfo.m_xml);
             URI remoteUri = job.getRemoteUri();
             ps.setString(paramIndex++, remoteUri == null ? null : remoteUri.toASCIIString());
+            if (!isInsert) {
+                // A stale status-only save from another process must not reactivate a superseded path.
+                ps.setInt(paramIndex++, job.hashVerified ? 1 : 0);
+            }
             if (job.fileModifiedTime > 0) {
                 ps.setLong(paramIndex++, job.fileModifiedTime);
             } else {

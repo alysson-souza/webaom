@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import epox.webaom.AppContext;
 import java.lang.reflect.Proxy;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.sql.ResultSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -31,6 +33,35 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class DatabaseManagerMigrationConfigTest {
+    @Test
+    void externalUrlsRemainValidWithoutDriversAndOpeningExplainsWhichPackageToUse() throws Exception {
+        // As in the lite JAR, the external managers are present but their optional JDBC drivers are absent.
+        URL classes = DatabaseManagerFactory.class
+                .getProtectionDomain()
+                .getCodeSource()
+                .getLocation();
+        try (URLClassLoader lite = new URLClassLoader(new URL[] {classes}, ClassLoader.getPlatformClassLoader())) {
+            Class<?> factory = lite.loadClass(DatabaseManagerFactory.class.getName());
+            Class<?> manager = lite.loadClass(DatabaseManager.class.getName());
+            for (String driver : List.of("PostgreSQL", "MySQL")) {
+                String url = "jdbc:" + driver.toLowerCase(java.util.Locale.ROOT) + "://db.example/webaom";
+                assertEquals(
+                        true, factory.getMethod("isSupported", String.class).invoke(null, url));
+                Object database = factory.getMethod("create", String.class).invoke(null, url);
+                manager.getMethod("setUiPromptsAvailable", boolean.class).invoke(database, false);
+                for (String operation : List.of("initializeWithoutMigrating", "initialize")) {
+                    assertEquals(
+                            false, manager.getMethod(operation, String.class).invoke(database, url));
+                    String message =
+                            (String) manager.getMethod("getDriverFailureDetail").invoke(database);
+                    assertTrue(message.contains(driver), message);
+                    assertTrue(message.contains("full JAR"), message);
+                    assertTrue(message.contains("SQLite"), message);
+                }
+            }
+        }
+    }
+
     @Test
     void sqliteMigrationList_includesV9Migration() {
         assertArrayEquals(
