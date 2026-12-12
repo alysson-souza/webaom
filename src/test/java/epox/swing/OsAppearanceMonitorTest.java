@@ -17,8 +17,17 @@
 package epox.swing;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -110,13 +119,25 @@ class OsAppearanceMonitorTest {
     }
 
     @Test
-    @DisabledOnOs(OS.WINDOWS)
-    void runCommand_outputHeldOpenAfterTheCommandExits_returnsNullAtTheTimeout() {
-        long started = System.nanoTime();
+    void runCommand_outputHeldOpenAfterTheCommandExits_returnsNullAtTheTimeout() throws Exception {
+        // The JVM can close a shell's stdout on exit before the reader starts, even if a child inherited it.
+        // Keep the write end open ourselves so the reader always gets partial output without EOF.
+        Process exited = mock(Process.class);
+        when(exited.waitFor(anyLong(), any(TimeUnit.class))).thenReturn(true);
+        when(exited.exitValue()).thenReturn(0);
+        try (PipedInputStream output = new PipedInputStream();
+                PipedOutputStream writer = new PipedOutputStream(output)) {
+            writer.write("Dark\n".getBytes(StandardCharsets.UTF_8));
+            when(exited.getInputStream()).thenReturn(output);
 
-        assertNull(OsAppearanceMonitor.runCommand("sh", "-c", "sleep 6 & echo Dark"));
-
-        assertTrue(System.nanoTime() - started < 4_000_000_000L, "the command limit is 2 seconds");
+            assertTimeoutPreemptively(Duration.ofSeconds(4), () -> {
+                long started = System.nanoTime();
+                assertNull(OsAppearanceMonitor.readCommandOutput(exited));
+                assertTrue(
+                        System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(2),
+                        "A successful exit must still allow the output to finish before the deadline");
+            });
+        }
     }
 
     @Test

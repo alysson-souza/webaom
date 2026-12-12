@@ -22,10 +22,12 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -262,13 +264,7 @@ public final class OsAppearanceMonitor {
         try {
             process = new ProcessBuilder(command).redirectErrorStream(true).start();
             process.getOutputStream().close();
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(COMMAND_TIMEOUT_SECONDS);
-            InputStream output = process.getInputStream();
-            CompletableFuture<String> text = CompletableFuture.supplyAsync(() -> readAll(output), OUTPUT_READERS);
-            if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-                return null;
-            }
-            return text.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            return readCommandOutput(process);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
@@ -278,6 +274,21 @@ public final class OsAppearanceMonitor {
             if (process != null) {
                 process.destroyForcibly();
             }
+        }
+    }
+
+    /** Process exit and end of output share one deadline. A child may still hold the pipe open after exit. */
+    static String readCommandOutput(Process process) throws InterruptedException, ExecutionException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(COMMAND_TIMEOUT_SECONDS);
+        InputStream output = process.getInputStream();
+        CompletableFuture<String> text = CompletableFuture.supplyAsync(() -> readAll(output), OUTPUT_READERS);
+        if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            return null;
+        }
+        try {
+            return text.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException timeout) {
+            return null;
         }
     }
 
