@@ -111,6 +111,70 @@ class CliLoginTest {
     }
 
     @Test
+    void firstLoginPreservesSettingsSavedWhileWaitingForAniDB() throws Exception {
+        Path config = temporaryDirectory.resolve("first-login");
+        Path password = Files.writeString(temporaryDirectory.resolve("password"), "secret");
+        AniDBFileClient client = acceptingClient();
+        when(client.login()).thenAnswer(request -> {
+            Options concurrent = new Options(config);
+            concurrent.setBoolean(Options.BOOL_ADD_FILE, false);
+            concurrent.setString(Options.STR_RENAME_RULES, "DO SET 'Mine'");
+            assertTrue(concurrent.saveToFileUnchecked());
+            return true;
+        });
+
+        Invocation login = invoke(
+                client,
+                "login",
+                "--config",
+                config.toString(),
+                "--username",
+                "alice",
+                "--password-file",
+                password.toString());
+
+        assertEquals(0, login.exitCode(), login.err());
+        Options loaded = new Options(config);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertFalse(loaded.getBoolean(Options.BOOL_ADD_FILE));
+        assertEquals("DO SET 'Mine'", loaded.getString(Options.STR_RENAME_RULES));
+        assertEquals("secret", saved(config).password);
+    }
+
+    @Test
+    void logoutDuringLoginVerificationDoesNotLeaveAPartiallySavedLogin() throws Exception {
+        Path config = configWithSavedLogin("concurrent-logout");
+        Path password = Files.writeString(temporaryDirectory.resolve("password"), "old-secret");
+        AniDBFileClient client = acceptingClient();
+        when(client.login()).thenAnswer(request -> {
+            Options concurrent = new Options(config);
+            assertTrue(concurrent.loadFromFileQuietly());
+            concurrent.setBoolean(Options.BOOL_STORE_PASSWORD, false);
+            concurrent.setString(Options.STR_USERNAME, "old");
+            assertTrue(concurrent.saveToFileUnchecked());
+            return true;
+        });
+
+        Invocation login = invoke(
+                client,
+                "login",
+                "--config",
+                config.toString(),
+                "--username",
+                "old",
+                "--password-file",
+                password.toString());
+
+        assertEquals(4, login.exitCode(), login.err());
+        assertTrue(login.err().contains("changed elsewhere"), login.err());
+        assertFalse(login.out().contains("Credentials saved"));
+        Options loaded = new Options(config);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertFalse(loaded.getBoolean(Options.BOOL_STORE_PASSWORD));
+        assertEquals("old", loaded.getString(Options.STR_USERNAME));
+    }
+
+    @Test
     void loginChecksTheCredentialsItWasGivenNotTheSavedOnes() throws Exception {
         Path config = configWithSavedLogin("saved-login-config");
         Path passwordFile = Files.writeString(temporaryDirectory.resolve("password"), "new-secret\n");
@@ -184,6 +248,30 @@ class CliLoginTest {
         assertTrue(invocation.err().contains("Your saved login was not changed."), invocation.err());
         assertTrue(invocation.err().contains("--no-verify"), invocation.err());
         assertArrayEquals(before, Files.readAllBytes(config));
+    }
+
+    @Test
+    void aBanOnLogoutPreservesTheResultAndWarnsAgainstRetrying() throws Exception {
+        Path config = temporaryDirectory.resolve("banned-on-logout");
+        Path password = Files.writeString(temporaryDirectory.resolve("password"), "secret");
+        AniDBFileClient client = acceptingClient();
+        when(client.logout()).thenThrow(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+
+        Invocation login = invoke(
+                client,
+                "login",
+                "--config",
+                config.toString(),
+                "--username",
+                "alice",
+                "--password-file",
+                password.toString());
+
+        assertEquals(5, login.exitCode());
+        assertTrue(login.out().contains("Credentials saved."));
+        assertTrue(login.err().contains("temporary ban"), login.err());
+        assertTrue(login.err().contains("Pause scheduled runs"), login.err());
+        verify(client).disconnect();
     }
 
     @Test

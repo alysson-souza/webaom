@@ -19,6 +19,7 @@ package epox.webaom.cli;
 import epox.webaom.FileHandler;
 import epox.webaom.Options;
 import epox.webaom.net.AniDBConnectionSettings;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -119,7 +120,7 @@ final class ConfigKeys {
      *
      * @throws IllegalArgumentException for a name not in the table, saying where credentials and the list go
      */
-    static Key find(String name) {
+    static Key find(String name, Path profile) {
         for (Key key : KEYS) {
             if (key.name().equals(name)) {
                 return key;
@@ -127,11 +128,11 @@ final class ConfigKeys {
         }
         if (CREDENTIALS.contains(name.toLowerCase(Locale.ROOT))) {
             throw new IllegalArgumentException("AniDB credentials are not settings: save them with `"
-                    + LaunchedCommand.command("login") + "` and remove them with `"
-                    + LaunchedCommand.command("logout") + "`.");
+                    + LaunchedCommand.command("login", profile) + "` and remove them with `"
+                    + LaunchedCommand.command("logout", profile) + "`.");
         }
         throw new IllegalArgumentException("Unknown setting '" + name + "'. Run `"
-                + LaunchedCommand.command("config keys") + "` to list the settings.");
+                + LaunchedCommand.command("config keys", profile) + "` to list the settings.");
     }
 
     private static Key bool(String name, int option, String description) {

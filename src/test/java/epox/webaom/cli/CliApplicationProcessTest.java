@@ -40,6 +40,7 @@ import epox.webaom.data.Anime;
 import epox.webaom.data.Episode;
 import epox.webaom.data.Group;
 import epox.webaom.db.DatabaseManager;
+import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
 import epox.webaom.net.AniDBFileClient.MylistAddOutcome.Result;
 import java.io.PrintWriter;
@@ -53,6 +54,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CliApplicationProcessTest {
     @TempDir
@@ -131,14 +134,15 @@ class CliApplicationProcessTest {
         List<CliFileResult> results = application.process(
                 List.of(listed, fresh), settings(CliApplication.ProcessMode.PREVIEW), output(), refuse());
 
-        assertEquals("already listed (kept)", results.get(0).steps.mylist);
+        assertEquals("listed at last check, add if now absent", results.get(0).steps.mylist);
         assertEquals("add if absent", results.get(1).steps.mylist);
         assertEquals("move", results.get(0).steps.rename);
         assertTrue(
                 err.toString()
-                        .contains("2 files would move to " + library + "; 2 would also change name. Up to 1 "
-                                + "MyList add. 1 already listed."),
+                        .contains("2 files would move to " + library
+                                + "; 2 would also change name. Up to 2 MyList adds."),
                 err.toString());
+        assertFalse(err.toString().contains("already listed"), err.toString());
     }
 
     @Test
@@ -149,7 +153,7 @@ class CliApplicationProcessTest {
                 on(),
                 on(),
                 new CliApplication.Action(true, null),
-                new CliApplication.MylistOverrides(false, null, null, "NAS", null),
+                new CliApplication.MylistOverrides(false, 4, "Disc", "NAS", ""),
                 null,
                 null,
                 CliApplication.Refresh.NONE,
@@ -159,7 +163,9 @@ class CliApplicationProcessTest {
                 .process(List.of(listed), withStorage, output(), refuse())
                 .getFirst();
 
-        assertEquals("add if absent; otherwise set unwatched, storage", result.steps.mylist);
+        assertEquals(
+                "add if absent, otherwise set state=Remote, unwatched, source=\"Disc\", storage=\"NAS\", other=\"\"",
+                result.steps.mylist);
     }
 
     @Test
@@ -185,7 +191,7 @@ class CliApplicationProcessTest {
         assertNull(result.steps.mylist);
         assertTrue(
                 err.toString()
-                        .contains("Preview only | 1 file | MyList off (--no-mylist) | rename: default template "
+                        .contains("Preview only | 1 file | MyList off (--no-mylist) | rename: no active rename rules "
                                 + "(config) | move: none"),
                 err.toString());
         assertTrue(err.toString().contains("1 file would stay in " + temporaryDirectory + "."), err.toString());
@@ -226,6 +232,63 @@ class CliApplicationProcessTest {
                 err.toString().contains("Done: 1 added to MyList, 1 already listed (kept), 2 moved."), err.toString());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aBanOrCancellationAtLoginAfterACachedPlanFinishesJsonAndCountsUntriedFiles(boolean interrupt)
+            throws Exception {
+        Path source = cachedFile("episode.mkv", 0);
+        CliCancellation cancellation =
+                new CliCancellation(Thread.currentThread(), "webaom process --apply ./", CliCancellation.NO_SIGNALS);
+        AniDBFileClient client = loggedInClient();
+        when(client.login()).thenAnswer(request -> {
+            if (interrupt) {
+                cancellation.signal();
+                throw new AniDBException(AniDBException.CLIENT_SYSTEM, "Interrupted while waiting for AniDB");
+            }
+            throw new AniDBException(AniDBException.USER_BANNED, "Banned: flooding");
+        });
+        CliApplication application = application(rules("renamed", null), client);
+        application.setCancellation(cancellation);
+        CliOutput output = output(CliOutput.Format.JSON);
+
+        CliException stopped = assertThrows(
+                CliException.class,
+                () -> Cli.runFiles(
+                        output,
+                        CliOutput.ResultView.PROCESS,
+                        cancellation,
+                        () -> application.process(
+                                List.of(source), settings(CliApplication.ProcessMode.APPLY), output, refuse())));
+
+        assertEquals(interrupt ? 130 : 5, stopped.exitCode());
+        assertEquals("[]", out.toString().strip());
+        assertTrue(stopped.getMessage().contains("1 file was not tried."), stopped.getMessage());
+        assertTrue(stopped.getMessage().contains(interrupt ? "Rerun:" : "temporary ban"), stopped.getMessage());
+        verify(client, never()).addToMylist(any(), any(), any());
+        assertTrue(Files.exists(source));
+    }
+
+    @Test
+    void aTimeoutDuringTheMylistRequestReportsThatTheRenameNeverStarted() throws Exception {
+        Path source = cachedFile("episode.mkv", 0);
+        AniDBFileClient client = loggedInClient();
+        when(client.addToMylist(any(), any(), any())).thenThrow(new AniDBException(AniDBException.ANIDB_UNREACHABLE));
+        CliOutput output = output(CliOutput.Format.JSONL);
+        CliApplication application = application(rules("renamed", null), client);
+
+        CliException stopped = assertThrows(
+                CliException.class,
+                () -> Cli.runFiles(
+                        output,
+                        CliOutput.ResultView.PROCESS,
+                        () -> application.process(
+                                List.of(source), settings(CliApplication.ProcessMode.APPLY), output, refuse())));
+
+        assertEquals(3, stopped.exitCode());
+        assertTrue(out.toString().contains("\"mylist\":\"failed\",\"rename\":\"not started\""), out.toString());
+        assertTrue(Files.exists(source));
+    }
+
     @Test
     void aFileWhoseMylistStepFailsStaysInTheInbox() throws Exception {
         Path source = cachedFile("episode.mkv", 0);
@@ -243,6 +306,30 @@ class CliApplicationProcessTest {
         assertTrue(result.failed());
         assertTrue(Files.exists(source));
         assertTrue(err.toString().contains("Done: 1 failed."), err.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"episode.mkv", "episode.en.srt"})
+    void aReplacementDuringTheMylistRequestKeepsTheWholeSetInPlace(String replaced) throws Exception {
+        Path source = cachedFile("episode.mkv", 0);
+        Path subtitle = Files.writeString(temporaryDirectory.resolve("episode.en.srt"), "subtitle");
+        AniDBFileClient client = loggedInClient();
+        when(client.addToMylist(any(Job.class), any(), any())).thenAnswer(request -> {
+            Files.writeString(temporaryDirectory.resolve(replaced), "different content arrived during the request");
+            return new AniDBFileClient.MylistAddOutcome(98765, Result.CREATED);
+        });
+
+        CliFileResult result = application(rules("renamed", null), client)
+                .process(List.of(source), settings(CliApplication.ProcessMode.APPLY), output(), refuse())
+                .getFirst();
+
+        assertEquals("added", result.steps.mylist);
+        assertEquals("failed", result.steps.rename);
+        assertTrue(result.failed());
+        assertTrue(result.message.contains(replaced), result.message);
+        assertTrue(Files.exists(source));
+        assertTrue(Files.exists(subtitle));
+        assertTrue(err.toString().contains("Done: 1 added to MyList, 1 failed."), err.toString());
     }
 
     @Test
@@ -264,23 +351,29 @@ class CliApplicationProcessTest {
         assertTrue(Files.exists(source));
     }
 
-    @Test
-    void twoFilesBoundForOnePathStopTheRunBeforeAnyMylistWrite() throws Exception {
-        Path first = cachedFile("first.mkv", 0);
-        Path second = cachedFile("second.mkv", 0);
+    @ParameterizedTest
+    @ValueSource(strings = {"first.mkv", "1.mkv"})
+    void twoFilesBoundForOnePathStopTheRunBeforeAnyMylistWrite(String firstName) throws Exception {
+        Path first = cachedFile(firstName, 0, "1");
+        Path second = cachedFile("second.mkv", 0, "1");
+        Path third = cachedFile("third.mkv", 0, "2");
         AniDBFileClient client = loggedInClient();
 
-        List<CliFileResult> results = application(rules("same", null), client)
-                .process(List.of(first, second), settings(CliApplication.ProcessMode.APPLY), output(), refuse());
+        List<CliFileResult> results = application(rules("%enr", null), client)
+                .process(List.of(first, second, third), settings(CliApplication.ProcessMode.APPLY), output(), refuse());
 
-        assertTrue(results.stream().allMatch(CliFileResult::failed));
         verify(client, never()).addToMylist(any(Job.class), any(), any());
-        assertTrue(Files.exists(first) && Files.exists(second));
+        assertTrue(results.get(0).failed());
+        assertTrue(results.get(1).failed());
+        assertTrue(results.get(0).message.contains(second.toString()));
+        assertTrue(results.get(1).message.contains(first.toString()));
+        assertTrue(Files.exists(first) && Files.exists(second) && Files.exists(third));
     }
 
     @Test
     void aConfirmedPlanAsksAboutTheFilesShownAndAppliesOnlyOnYes() throws Exception {
         Path source = cachedFile("episode.mkv", 0);
+        Path companion = Files.writeString(temporaryDirectory.resolve("episode.en.srt"), "subtitle");
         AniDBFileClient client = loggedInClient();
         when(client.addToMylist(any(Job.class), any(), any()))
                 .thenReturn(new AniDBFileClient.MylistAddOutcome(98765, Result.CREATED));
@@ -292,9 +385,10 @@ class CliApplicationProcessTest {
                     return false;
                 });
 
-        assertEquals(List.of("Apply this plan to the 1 file shown? [y/N] "), questions);
+        assertEquals(List.of("Apply this plan to 1 video and 1 companion? [y/N] "), questions);
         assertEquals("add if absent", declined.getFirst().steps.mylist);
         assertTrue(Files.exists(source));
+        assertTrue(Files.exists(companion));
         assertTrue(err.toString().contains("Nothing was applied."), err.toString());
         verify(client, never()).addToMylist(any(Job.class), any(), any());
 
@@ -307,6 +401,7 @@ class CliApplicationProcessTest {
 
         assertEquals("renamed", approved.steps.rename);
         assertTrue(Files.exists(temporaryDirectory.resolve("renamed.mkv")));
+        assertTrue(Files.exists(temporaryDirectory.resolve("renamed.en.srt")));
         // The plan's row, then the same file again with what applying it did.
         assertTrue(out.toString().contains("Rename:   rename →"), out.toString());
         assertTrue(out.toString().contains("Rename:   renamed →"), out.toString());
@@ -376,7 +471,7 @@ class CliApplicationProcessTest {
 
     @Test
     void rulesAreNamedWithoutMakingTheUserReadThem() {
-        assertEquals("default template", CliApplication.rulesLabel(new Rules().getRenameRules(), null, true));
+        assertEquals("no active rename rules", CliApplication.rulesLabel(new Rules().getRenameRules(), null, true));
         assertEquals("none", CliApplication.rulesLabel("#MOVE", null, false));
         assertEquals(
                 "custom (2 lines)", CliApplication.rulesLabel("# comment\nDO ADD '%ann'\n\nDO ADD '%enr'", null, true));
@@ -459,8 +554,9 @@ class CliApplicationProcessTest {
         job.fileSize = source.toFile().length();
         job.fileModifiedTime = source.toFile().lastModified();
         job.mylistId = mylistEntryId;
-        AniDBFile file = new AniDBFile(100);
-        file.setFileId(100);
+        int fileId = 100 + Integer.parseInt(episodeNumber);
+        AniDBFile file = new AniDBFile(fileId);
+        file.setFileId(fileId);
         file.setExtension("mkv");
         file.setDefaultName("episode");
         file.setEd2kHash("cached-ed2k");

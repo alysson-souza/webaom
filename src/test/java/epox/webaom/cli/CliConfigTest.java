@@ -30,6 +30,8 @@ import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CliConfigTest {
     @TempDir
@@ -138,27 +140,29 @@ class CliConfigTest {
         assertArrayEquals(before, Files.readAllBytes(config));
     }
 
-    @Test
-    void databaseUrlIsRedactedOnGet() {
+    @ParameterizedTest
+    @ValueSource(strings = {"secret", "#secret", "a;secret", "a&secret", "a&option=secret"})
+    void databaseUrlIsRedactedOnGet(String password) {
         Path config = savedConfig("database-url-config");
+        String url = "jdbc:postgresql://db.example/webaom?user=alice&password=" + password;
 
-        Invocation set = invoke(
-                "config",
-                "set",
-                "database.url",
-                "jdbc:postgresql://db.example/webaom?user=alice&password=secret",
-                "--config",
-                config.toString());
+        Invocation set = invoke("config", "set", "database.url", url, "--config", config.toString());
         Invocation get = invoke("config", "get", "database.url", "--config", config.toString());
 
         assertEquals(0, set.exitCode(), set.err());
-        assertFalse(set.out().contains("secret"), set.out());
+        for (Invocation invocation : List.of(
+                set,
+                get,
+                invoke("config", "keys", "--config", config.toString(), "--format", "jsonl"),
+                invoke("config", "show", "--config", config.toString(), "--format", "json"),
+                invoke("config", "path", "--config", config.toString()))) {
+            assertEquals(0, invocation.exitCode());
+            assertFalse((invocation.out() + invocation.err()).contains("secret"));
+        }
         assertEquals(
                 "jdbc:postgresql://db.example/webaom?user=<redacted>&password=<redacted>",
                 get.out().trim());
-        assertEquals(
-                "jdbc:postgresql://db.example/webaom?user=alice&password=secret",
-                load(config).getString(Options.STR_DATABASE_URL));
+        assertEquals(url, load(config).getString(Options.STR_DATABASE_URL));
     }
 
     @Test

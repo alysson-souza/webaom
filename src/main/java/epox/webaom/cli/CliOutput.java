@@ -345,7 +345,7 @@ public final class CliOutput {
                 },
                 json -> {
                     writeJobHeader(json, job, state, missing);
-                    if (state == StoredJobs.State.IDENTIFIED) {
+                    if (CliApplication.isIdentified(job)) {
                         AniDBFile file = job.anidbFile;
                         json.number("fileId", file.getFileId());
                         json.optionalString("anime", title(file));

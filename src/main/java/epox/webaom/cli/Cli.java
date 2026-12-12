@@ -119,7 +119,6 @@ public final class Cli implements Callable<Integer> {
     private boolean interactive;
     private BooleanSupplier stderrTerminal = () -> false;
     private CliCancellation.SignalHandling signalHandling = CliCancellation.NO_SIGNALS;
-    private List<String> arguments = List.of();
     private CliPrompt.Factory promptFactory = CliPrompt.SYSTEM;
     private InputStream standardInput = System.in;
     private CliApplication.ConnectionFactory connections;
@@ -210,7 +209,7 @@ public final class Cli implements Callable<Integer> {
             CliApplication.ConnectionFactory connections,
             Path sessionLock,
             String... args) {
-        Cli root = newRoot(interactive, promptFactory, standardInput, () -> false, CliCancellation.NO_SIGNALS, args);
+        Cli root = newRoot(interactive, promptFactory, standardInput, () -> false, CliCancellation.NO_SIGNALS);
         root.connections = connections;
         root.sessionLock = sessionLock;
         return run(root, out, err, args);
@@ -225,11 +224,7 @@ public final class Cli implements Callable<Integer> {
             BooleanSupplier stderrTerminal,
             CliCancellation.SignalHandling signalHandling,
             String... args) {
-        return run(
-                newRoot(interactive, promptFactory, standardInput, stderrTerminal, signalHandling, args),
-                out,
-                err,
-                args);
+        return run(newRoot(interactive, promptFactory, standardInput, stderrTerminal, signalHandling), out, err, args);
     }
 
     private static Cli newRoot(
@@ -237,13 +232,11 @@ public final class Cli implements Callable<Integer> {
             CliPrompt.Factory promptFactory,
             InputStream standardInput,
             BooleanSupplier stderrTerminal,
-            CliCancellation.SignalHandling signalHandling,
-            String... args) {
+            CliCancellation.SignalHandling signalHandling) {
         Cli root = new Cli();
         root.interactive = interactive;
         root.stderrTerminal = stderrTerminal;
         root.signalHandling = signalHandling;
-        root.arguments = List.of(args);
         root.promptFactory = promptFactory;
         root.standardInput = standardInput;
         return root;
@@ -489,10 +482,12 @@ public final class Cli implements Callable<Integer> {
                 .sum();
     }
 
-    /** Lets Ctrl-C stop {@code application}'s batch, with a rerun line that repeats this command as launched. */
+    /** A rerun after Ctrl-C must exclude explicit paths that the batch already moved. */
     private CliCancellation cancellation(CliApplication application) {
-        CliCancellation cancellation =
-                new CliCancellation(Thread.currentThread(), LaunchedCommand.withArguments(arguments), signalHandling);
+        CliCancellation cancellation = new CliCancellation(
+                Thread.currentThread(),
+                completed -> LaunchedCommand.recovery(spec.commandLine().getParseResult(), completed),
+                signalHandling);
         application.setCancellation(cancellation);
         return cancellation;
     }
@@ -507,7 +502,13 @@ public final class Cli implements Callable<Integer> {
         cancellation.onFirstSignal(() -> output.notice("Stopping…"));
         cancellation.onSecondSignal(() -> exitNow(output));
         try (CliCancellation.Handle ignored = cancellation.handleSignals()) {
-            return runFiles(output, view, run);
+            List<CliFileResult> results = runFiles(output, view, run);
+            // The final operation can finish despite the signal, in particular a move already in progress.
+            if (cancellation.cancelled()) {
+                throw CliException.cancelled(
+                        "Stopped after the last result. Completed changes still apply.", CliExitCode.CANCELLED);
+            }
+            return results;
         } finally {
             // A Ctrl-C after the last file's work leaves its interrupt behind; the logout must not inherit it.
             cancellation.acknowledge();
@@ -1440,7 +1441,8 @@ public final class Cli implements Callable<Integer> {
                     throw CliException.withPath(
                             "The rules were changed elsewhere while you were editing, so yours were not saved; your "
                                     + "edited file was kept at " + temporary + ". Run `"
-                                    + LaunchedCommand.command("rules edit") + "` again and copy your changes in.",
+                                    + LaunchedCommand.command("rules edit", application.options())
+                                    + "` again and copy your changes in.",
                             CliExitCode.NEEDS_USER,
                             null,
                             temporary);
@@ -1570,6 +1572,7 @@ public final class Cli implements Callable<Integer> {
                                 + CliApplication.rulesLabel(application.rules().getRenameRules(), null, true)
                                 + " | move: "
                                 + CliApplication.rulesLabel(application.rules().getMoveRules(), null, false));
+                application.explainInactiveRenameRules(output);
                 output.printSetting(
                         "anidb.host", "AniDB host", valueOr(options.getString(Options.STR_HOST_URL), "api.anidb.net"));
                 output.printSetting(
@@ -1612,7 +1615,7 @@ public final class Cli implements Callable<Integer> {
 
         @Override
         public Integer call() throws Exception {
-            ConfigKeys.Key setting = configKey(key);
+            ConfigKeys.Key setting = configKey(key, root().configPath);
             Cli root = root();
             try (CliApplication application = root.open(false)) {
                 CliOutput output = root.output(spec);
@@ -1637,7 +1640,7 @@ public final class Cli implements Callable<Integer> {
 
         @Override
         public Integer call() throws Exception {
-            ConfigKeys.Key setting = configKey(key);
+            ConfigKeys.Key setting = configKey(key, root().configPath);
             Cli root = root();
             CliOutput output = root.output(spec);
             try (CliApplication application = root.open(false)) {
@@ -1680,9 +1683,9 @@ public final class Cli implements Callable<Integer> {
     }
 
     /** The setting called {@code name}; an unknown name is a usage error that says where to look. */
-    private static ConfigKeys.Key configKey(String name) throws CliException {
+    private static ConfigKeys.Key configKey(String name, Path profile) throws CliException {
         try {
-            return ConfigKeys.find(name);
+            return ConfigKeys.find(name, profile);
         } catch (IllegalArgumentException exception) {
             throw new CliException(exception.getMessage(), CliExitCode.USAGE, exception);
         }
@@ -1705,11 +1708,12 @@ public final class Cli implements Callable<Integer> {
         if (configured == null) {
             return PlatformPaths.getDefaultEmbeddedDatabasePath().toString();
         }
+        // DatabaseManager takes everything after &password= literally, including apparent URL delimiters.
         return configured
+                .replaceFirst(
+                        "(?is)([?&;][^=&;]*(?:password|passwd|passphrase|secret|token)[^=&;]*=).*", "$1<redacted>")
                 .replaceFirst("(?i)(jdbc:[^:]+://)[^/]+@", "$1<redacted>@")
-                .replaceAll(
-                        "(?i)([?&;](?:user|[^=&;]*(?:password|passwd|passphrase|secret|token)[^=&;]*)=)[^&;#]*",
-                        "$1<redacted>");
+                .replaceAll("(?i)([?&;]user=)[^&]*", "$1<redacted>");
     }
 
     @Command(
@@ -1762,7 +1766,7 @@ public final class Cli implements Callable<Integer> {
                 if (!noVerify) {
                     verify(application, credentials);
                 }
-                saveCredentials(application, credentials);
+                saveLogin(application.options(), credentials.get(true), true);
                 output.printSuccess(
                         noVerify
                                 ? "Credentials saved for " + credentials.username + ", not checked with AniDB."
@@ -1793,7 +1797,7 @@ public final class Cli implements Callable<Integer> {
                 String message = exception.getMessage() + " Your saved login was not changed.";
                 if (exception.exitCode() == CliExitCode.UNAVAILABLE || exception.exitCode() == CliExitCode.BANNED) {
                     message = "Verification unavailable: " + message + " To save it without checking, run `"
-                            + LaunchedCommand.command("login --no-verify") + "`.";
+                            + LaunchedCommand.command("login --no-verify", application.options()) + "`.";
                 }
                 throw new CliException(message, exception.exitCode(), exception);
             }
@@ -1838,13 +1842,17 @@ public final class Cli implements Callable<Integer> {
         private static String firstLine(String content) {
             return content.lines().findFirst().orElse("");
         }
+    }
 
-        private static void saveCredentials(CliApplication application, UserPass credentials) throws CliException {
-            application.options().setBoolean(Options.BOOL_STORE_PASSWORD, true);
-            application.options().setString(Options.STR_USERNAME, credentials.get(true));
-            if (!application.options().saveToFileUnchecked()) {
-                throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
-            }
+    private static void saveLogin(Options options, String value, boolean store) throws CliException {
+        Options.SaveResult result = options.saveLogin(value, store);
+        if (result == Options.SaveResult.CONFLICT) {
+            throw new CliException(
+                    "The saved login changed elsewhere. Check the current login and try again.",
+                    CliExitCode.NEEDS_USER);
+        }
+        if (result != Options.SaveResult.SAVED) {
+            throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
         }
     }
 
@@ -1866,11 +1874,7 @@ public final class Cli implements Callable<Integer> {
                     output.printSuccess("No AniDB password is saved.");
                     return 0;
                 }
-                options.setString(Options.STR_USERNAME, username);
-                options.setBoolean(Options.BOOL_STORE_PASSWORD, false);
-                if (!options.saveToFileUnchecked()) {
-                    throw new CliException("Could not save the WebAOM configuration.", CliExitCode.NEEDS_USER);
-                }
+                saveLogin(options, username, false);
                 output.printSuccess("Logged out: removed the saved AniDB password and API key"
                         + (username.isBlank() ? "." : " for " + username + "."));
                 return 0;

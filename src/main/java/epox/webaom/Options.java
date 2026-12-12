@@ -179,6 +179,11 @@ public class Options {
         return copy;
     }
 
+    /** Treat the initial defaults of a new profile as unchanged when merging another process's first save. */
+    public void rememberDefaults() {
+        baseline = snapshot();
+    }
+
     private Options snapshot() {
         Options copy = new Options(optionsFile, diagnostics);
         copy.copyValuesFrom(this);
@@ -237,12 +242,12 @@ public class Options {
 
     /** Saves options as {@link #saveToFile()} does, telling a declined first-save location from a failure. */
     public SaveResult saveToFileWithResult() {
-        return saveToFile(true, false);
+        return saveToFile(true, MergePolicy.LOCAL_CHANGES);
     }
 
     /** Saves options as {@link #saveToFile()} does, without the first-run location confirmation dialog. */
     public boolean saveToFileUnchecked() {
-        return saveToFile(false, false) == SaveResult.SAVED;
+        return saveToFile(false, MergePolicy.LOCAL_CHANGES) == SaveResult.SAVED;
     }
 
     /**
@@ -250,10 +255,28 @@ public class Options {
      * file since it was read; then nothing is written and the result is {@link SaveResult#CONFLICT}.
      */
     public SaveResult saveToFileUncheckedUnlessConflicting() {
-        return saveToFile(false, true);
+        return saveToFile(false, MergePolicy.REJECT_CONFLICTS);
     }
 
-    private SaveResult saveToFile(boolean confirmLocation, boolean refuseConflicts) {
+    /** Saves an explicit login or logout, checking the credentials and storage preference together. */
+    public SaveResult saveLogin(String encodedLogin, boolean storePassword) {
+        setString(STR_USERNAME, encodedLogin);
+        setBoolean(BOOL_STORE_PASSWORD, storePassword);
+        return saveToFile(false, MergePolicy.LOGIN);
+    }
+
+    private enum MergePolicy {
+        LOCAL_CHANGES,
+        REJECT_CONFLICTS,
+        LOGIN
+    }
+
+    private boolean sameLogin(Options other) {
+        return getBoolean(BOOL_STORE_PASSWORD) == other.getBoolean(BOOL_STORE_PASSWORD)
+                && areStringsEqual(getString(STR_USERNAME), other.getString(STR_USERNAME));
+    }
+
+    private SaveResult saveToFile(boolean confirmLocation, MergePolicy policy) {
         if (!existsOnDisk()
                 && confirmLocation
                 && !AppContext.confirm(
@@ -273,7 +296,7 @@ public class Options {
                                 StandardOpenOption.WRITE);
                         FileLock ignored = lockChannel.lock()) {
                     Options merged = readCurrent(savePath);
-                    if (!mergeChangesInto(merged, refuseConflicts)) {
+                    if (!mergeChangesInto(merged, policy)) {
                         diagnostics.println("! Options changed elsewhere; not saved: " + optionsFile);
                         return SaveResult.CONFLICT;
                     }
@@ -325,9 +348,17 @@ public class Options {
      * Copies every key changed since {@link #baseline} into {@code target}. Returns false, leaving {@code target}
      * unchanged, when conflicts are refused and the file changed one of those keys to a different value.
      */
-    private boolean mergeChangesInto(Options target, boolean refuseConflicts) {
+    private boolean mergeChangesInto(Options target, MergePolicy policy) {
         Options base = baseline == null ? new Options(optionsFile, diagnostics) : baseline;
-        if (refuseConflicts) {
+        if (policy == MergePolicy.LOGIN) {
+            if (!target.sameLogin(base) && !target.sameLogin(this)) {
+                return false;
+            }
+            target.setBoolean(BOOL_STORE_PASSWORD, getBoolean(BOOL_STORE_PASSWORD));
+            target.setString(STR_USERNAME, getString(STR_USERNAME));
+            return true;
+        }
+        if (policy == MergePolicy.REJECT_CONFLICTS) {
             for (int index = 0; index < BOOLEAN_OPTIONS_COUNT; index++) {
                 boolean mine = booleanOptions[index];
                 boolean before = base.booleanOptions[index];

@@ -83,13 +83,13 @@ final class StoredJobs {
     }
 
     static State state(Job job) {
+        if (job.check(Job.S_FAILED)) {
+            return State.FAILED;
+        }
         if (CliApplication.isIdentified(job)) {
             return State.IDENTIFIED;
         }
-        if (job.check(Job.F_UNK)) {
-            return State.UNKNOWN;
-        }
-        return job.check(Job.S_FAILED) ? State.FAILED : State.PENDING;
+        return job.check(Job.F_UNK) ? State.UNKNOWN : State.PENDING;
     }
 
     /** Whether the file is gone from the stored path. */
@@ -125,14 +125,26 @@ final class StoredJobs {
         }
         File file = storedForm(reference);
         if (file != null) {
-            for (Job job : jobs) {
-                if (job.currentFile.getAbsoluteFile().toPath().normalize().equals(file.toPath())) {
-                    return job;
-                }
+            List<Job> matches = jobs.stream()
+                    .filter(job -> job.currentFile
+                            .getAbsoluteFile()
+                            .toPath()
+                            .normalize()
+                            .equals(file.toPath()))
+                    .toList();
+            if (matches.size() > 1) {
+                String ids =
+                        String.join(", ", matches.stream().map(StoredJobs::id).toList());
+                throw new CliException(
+                        "Several stored jobs share the path " + reference + ". Choose a job by ID from " + ids + ".",
+                        CliExitCode.USAGE);
+            }
+            if (matches.size() == 1) {
+                return matches.getFirst();
             }
         }
         throw new CliException(
-                "No stored job matches " + reference + ". Run `" + LaunchedCommand.command("jobs list")
+                "No stored job matches " + reference + ". Run `" + LaunchedCommand.command("jobs list", AppContext.opt)
                         + "` to see the stored jobs and their IDs.",
                 CliExitCode.FAILED);
     }

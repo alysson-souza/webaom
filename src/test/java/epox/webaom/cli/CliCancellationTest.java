@@ -97,7 +97,7 @@ class CliCancellationTest {
 
         assertTrue(cancellation.cancelled());
         assertTrue(handlers.isEmpty());
-        assertEquals("webaom hash a.mkv", cancellation.rerunCommand());
+        assertEquals("Rerun: webaom hash a.mkv", cancellation.recovery(List.of()));
     }
 
     @Test

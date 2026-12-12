@@ -36,6 +36,7 @@ import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBConnectionSettings;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.AniDBFileClient.MylistAddOutcome;
 import epox.webaom.net.AniDBRequestPacing;
 import epox.webaom.net.AniDBSessionLock;
 import epox.webaom.util.PlatformPaths;
@@ -69,6 +70,7 @@ public final class CliApplication implements AutoCloseable {
     private final FileHasher hasher = new FileHasher();
     private final Set<String> extensions;
     private final ConnectionFactory connectionFactory;
+    private boolean openDatabaseOnIdentification;
     private AniDBFileClient connection;
     private Path sessionLockPath = AniDBSessionLock.defaultPath();
     private AniDBSessionLock sessionLock;
@@ -89,6 +91,7 @@ public final class CliApplication implements AutoCloseable {
         this.connectionFactory = connectionFactory;
     }
 
+    /** Opens the configuration immediately. File commands open their cache only after input validation. */
     public static CliApplication open(Path configPath, boolean requireDatabase) throws CliException {
         return open(configPath, requireDatabase, null);
     }
@@ -119,10 +122,7 @@ public final class CliApplication implements AutoCloseable {
         } else {
             AppContext.fileHandler.loadDefaultExtensions();
             hydrateFreshOptions(options);
-        }
-
-        if (requireDatabase) {
-            initializeDatabase(options);
+            options.rememberDefaults();
         }
 
         Set<String> extensions =
@@ -130,12 +130,13 @@ public final class CliApplication implements AutoCloseable {
         CliApplication application = connections == null
                 ? new CliApplication(options, AppContext.rules, extensions)
                 : new CliApplication(options, AppContext.rules, extensions, connections);
+        application.openDatabaseOnIdentification = requireDatabase;
         application.registerShutdownHook();
         return application;
     }
 
     private void registerShutdownHook() {
-        shutdownHook = new Thread(this::close, "webaom-cli-shutdown");
+        shutdownHook = new Thread(this::disconnect, "webaom-cli-shutdown");
         Runtime.getRuntime().addShutdownHook(shutdownHook);
     }
 
@@ -152,11 +153,11 @@ public final class CliApplication implements AutoCloseable {
     }
 
     private static void initializeDatabase(Options options) throws CliException {
-        initializeDatabase(options, true);
+        initializeDatabase(options, null);
     }
 
-    private static void initializeDatabase(Options options, boolean migrate) throws CliException {
-        String failure = openDatabase(options, migrate);
+    static void initializeDatabase(Options options, Runnable schemaUpgradeNotice) throws CliException {
+        String failure = openDatabase(options, true, schemaUpgradeNotice);
         if (failure != null) {
             throw new CliException(failure, CliExitCode.NEEDS_USER);
         }
@@ -167,7 +168,7 @@ public final class CliApplication implements AutoCloseable {
      * database is left exactly as it is: an older schema is read as it is, and one that holds no WebAOM schema is
      * left unopened, so the command finds nothing stored.
      */
-    private static String openDatabase(Options options, boolean migrate) {
+    private static String openDatabase(Options options, boolean migrate, Runnable schemaUpgradeNotice) {
         String connectionString = resolveConnectionString(options);
         if (!isSupportedDatabaseUrl(connectionString)) {
             return "Unsupported database type in WebAOM configuration.";
@@ -175,11 +176,14 @@ public final class CliApplication implements AutoCloseable {
         AppContext.databaseManager = DatabaseManagerFactory.create(connectionString);
         AppContext.databaseManager.setLoadAllJobs(false);
         AppContext.databaseManager.setUiPromptsAvailable(false);
+        AppContext.databaseManager.setSchemaUpgradeNotice(schemaUpgradeNotice);
         boolean opened = migrate
                 ? AppContext.databaseManager.initialize(connectionString)
                 : AppContext.databaseManager.initializeWithoutMigrating(connectionString);
         if (!opened) {
-            String detail = databaseFailureDetail(AppContext.databaseManager);
+            String detail = !migrate && AppContext.databaseManager.getSchemaFailureDetail() != null
+                    ? "Could not read the WebAOM database: " + AppContext.databaseManager.getSchemaFailureDetail()
+                    : databaseFailureDetail(AppContext.databaseManager, options);
             AppContext.databaseManager.shutdown();
             AppContext.databaseManager = null;
             return detail;
@@ -195,7 +199,10 @@ public final class CliApplication implements AutoCloseable {
      */
     public void openDatabaseForReading() throws CliException {
         if (!SQLiteDatabaseManager.isMissingDatabaseFile(resolveConnectionString(options))) {
-            initializeDatabase(options, false);
+            String failure = openDatabase(options, false, null);
+            if (failure != null) {
+                throw new CliException(failure, CliExitCode.NEEDS_USER);
+            }
         }
     }
 
@@ -240,7 +247,7 @@ public final class CliApplication implements AutoCloseable {
             boolean declined = manager.isLegacySchemaUpgradeDeclined();
             String detail = declined
                     ? "Database schema upgrade was not confirmed; nothing was changed."
-                    : databaseFailureDetail(manager);
+                    : databaseFailureDetail(manager, options);
             manager.shutdown();
             if (!declined) {
                 // Configuration or environment problem: same exit code the other commands use.
@@ -295,7 +302,10 @@ public final class CliApplication implements AutoCloseable {
         return normalized.equalsIgnoreCase("y") || normalized.equalsIgnoreCase("yes");
     }
 
-    private static String databaseFailureDetail(DatabaseManager manager) {
+    private static String databaseFailureDetail(DatabaseManager manager, Options options) {
+        if (manager.getDriverFailureDetail() != null) {
+            return manager.getDriverFailureDetail();
+        }
         if (manager.hasUnsupportedFutureSchema()) {
             return "The database was created by a newer WebAOM version.";
         }
@@ -306,7 +316,8 @@ public final class CliApplication implements AutoCloseable {
         }
         if (manager.isLegacySchemaUpgradeDeclined()) {
             return "The database schema must be upgraded before it can be used. Back up the database, then "
-                    + "run `" + LaunchedCommand.command("db upgrade") + "` to grant consent (or open the database "
+                    + "run `" + LaunchedCommand.command("db upgrade", options)
+                    + "` to grant consent (or open the database "
                     + "once in the WebAOM desktop app instead).";
         }
         String schemaFailure = manager.getSchemaFailureDetail();
@@ -388,8 +399,11 @@ public final class CliApplication implements AutoCloseable {
                 result.status = CliFileResult.Status.HASHED;
             } catch (IOException exception) {
                 if (cancellation.cancelled()) {
-                    // Hashing was cut short; this file has no result.
-                    throw cancelled(plural(results.size(), "file") + " hashed.", results, files.size() - index);
+                    throw cancelled(
+                            plural(results.size(), "file") + " hashed. Stopped while hashing " + file.getFileName()
+                                    + ".",
+                            results,
+                            files.size() - index - 1);
                 }
                 result.status = CliFileResult.Status.FAILED;
                 result.message = exception.getMessage();
@@ -463,15 +477,34 @@ public final class CliApplication implements AutoCloseable {
             String notStarted)
             throws CliException {
         progress = output.progress();
+        if (files.isEmpty()) {
+            return new ArrayList<>();
+        }
+        if (openDatabaseOnIdentification) {
+            if (resolvedUsername() == null || resolvedPassword() == null) {
+                // Find out whether the cache can serve the entire run offline before a one-way upgrade.
+                openDatabaseForReading();
+            } else {
+                openIdentificationCache(output);
+            }
+        }
         List<Job> jobs = new ArrayList<>(files.size());
-        boolean needsAniDB = writesToAniDB && !files.isEmpty();
+        boolean needsAniDB = writesToAniDB;
         for (Path file : files) {
             Job job = AppContext.jobs.add(file.toFile());
+            if (job != null && job.storedStatus == DatabaseManager.JOB_READ_FAILED) {
+                throw new CliException("Could not read the WebAOM database for " + file + ".", CliExitCode.NEEDS_USER);
+            }
             jobs.add(job);
             needsAniDB |= job != null && (refresh != Refresh.NONE || !isCacheHit(job));
         }
         if (needsAniDB) {
             requireLogin(purpose);
+        }
+        if (openDatabaseOnIdentification) {
+            // A cached result can still need a write, for example to store a newly verified timestamp.
+            AppContext.databaseManager.shutdown();
+            openIdentificationCache(output);
         }
 
         // identify has no later phase; everywhere else identification is the plan for what comes next.
@@ -522,11 +555,19 @@ public final class CliApplication implements AutoCloseable {
         return results;
     }
 
+    private void openIdentificationCache(CliOutput output) throws CliException {
+        initializeDatabase(
+                options,
+                () -> output.notice(
+                        "Upgrading the shared database. After this upgrade, older versions of WebAOM cannot open it."));
+        openDatabaseOnIdentification = false;
+    }
+
     private void requireLogin(String purpose) throws CliException {
         requireReadableStoredPassword();
         if (resolvedUsername() == null || resolvedPassword() == null) {
             throw new CliException(
-                    "AniDB login required to " + purpose + ". Run `" + LaunchedCommand.command("login")
+                    "AniDB login required to " + purpose + ". Run `" + LaunchedCommand.command("login", options)
                             + "`, then repeat this command.",
                     CliExitCode.NEEDS_USER);
         }
@@ -539,7 +580,8 @@ public final class CliApplication implements AutoCloseable {
     private void requireReadableStoredPassword() throws CliException {
         if (storedPasswordUnreadable()) {
             throw new CliException(
-                    UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login")), CliExitCode.NEEDS_USER);
+                    UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login", options)),
+                    CliExitCode.NEEDS_USER);
         }
     }
 
@@ -577,6 +619,7 @@ public final class CliApplication implements AutoCloseable {
             applyHashes(job, hashes);
             job.fileSize = Files.size(result.source);
             job.fileModifiedTime = modifiedTime;
+            job.hashVerified = true;
             if (!hashes.get(FileHasher.Algorithm.ED2K).equals(storedEd2k)) {
                 // Different content at this path: the old identification and MyList entry belong to the file
                 // that used to be here, so neither may be used to look this one up or act on MyList.
@@ -687,6 +730,9 @@ public final class CliApplication implements AutoCloseable {
         if (followLinks) {
             output.notice("Rename is following symlinks: linked files are renamed where they are stored.");
         }
+        if (!apply) {
+            output.notice("Preview only. WebAOM may cache identifications in the shared database.");
+        }
         List<CliFileResult> results = identify(
                 inputs,
                 output,
@@ -768,8 +814,14 @@ public final class CliApplication implements AutoCloseable {
         // Before the first file is hashed, so that the user sees what is about to happen while it still can be
         // stopped cheaply.
         output.notice(processHeader(files.size(), settings));
+        if (settings.rename().on() && settings.rules() == null) {
+            explainInactiveRenameRules(output);
+        }
 
         ProcessMode mode = settings.mode();
+        if (mode != ProcessMode.APPLY) {
+            output.notice("WebAOM may cache identifications in the shared database before applying the plan.");
+        }
         List<CliFileResult> results = identifyFiles(
                 files,
                 output,
@@ -816,13 +868,18 @@ public final class CliApplication implements AutoCloseable {
                 return results;
             }
             if (mode == ProcessMode.PREVIEW) {
-                output.notice("Preview only; nothing was changed. Run again with --apply to apply this plan.");
+                output.notice(
+                        "Preview only. Files and MyList are unchanged. Run again with --apply to apply this plan.");
                 return results;
             }
-            if (!confirmed(
-                    confirmation,
-                    "Apply this plan to the " + plural(toApply.size(), "file") + " shown? [y/N] ",
-                    results)) {
+            int companions = toApply.stream()
+                    .filter(CliApplication::canApplyMove)
+                    .mapToInt(result -> result.companionMoves.size())
+                    .sum();
+            String scope = companions == 0
+                    ? plural(toApply.size(), "file")
+                    : plural(toApply.size(), "video") + " and " + plural(companions, "companion");
+            if (!confirmed(confirmation, "Apply this plan to " + scope + "? [y/N] ", results)) {
                 output.notice("Nothing was applied.");
                 return results;
             }
@@ -830,12 +887,8 @@ public final class CliApplication implements AutoCloseable {
             output.reopen(toApply);
         }
 
-        ApplyStep mylistStep = null;
-        if (settings.mylist().on() && !toApply.isEmpty()) {
-            connection();
-            Mylist newEntry = mylistDefaults(settings.overrides());
-            mylistStep = result -> processMylistAdd(result, newEntry, settings.overrides());
-        }
+        ApplyStep mylistStep =
+                settings.mylist().on() && !toApply.isEmpty() ? mylistAddStep(settings.overrides()) : null;
         applyPlan(results, applicable, mylistStep, output);
         output.notice("Done: " + appliedCounts(results) + ".");
         return results;
@@ -867,9 +920,10 @@ public final class CliApplication implements AutoCloseable {
             // either way.
             String fields = settings.overrides().describe();
             if (fields != null) {
-                result.steps.mylist = "add if absent; otherwise set " + fields;
+                result.steps.mylist = "add if absent, otherwise set " + fields;
             } else {
-                result.steps.mylist = result.job.mylistId > 0 ? "already listed (kept)" : "add if absent";
+                result.steps.mylist =
+                        result.job.mylistId > 0 ? "listed at last check, add if now absent" : "add if absent";
             }
         }
         if (settings.rename().on()) {
@@ -881,28 +935,6 @@ public final class CliApplication implements AutoCloseable {
                 default -> "failed";
             };
         }
-    }
-
-    /** The MyList step of {@code process}: make sure the file is listed, recording what AniDB did. */
-    private void processMylistAdd(CliFileResult result, Mylist newEntry, MylistOverrides overrides)
-            throws IOException, AniDBException {
-        AniDBFileClient.MylistAddOutcome.Result outcome = sendMylistAdd(result, newEntry, overrides);
-        switch (outcome) {
-            case CREATED -> result.steps.mylist = "added";
-            case EDITED -> result.steps.mylist = "edited";
-            case KEPT -> result.steps.mylist = "kept";
-            default -> {
-                result.steps.mylist = "failed";
-                result.status = CliFileResult.Status.FAILED;
-                result.message = valueOr(connection.getLastError(), "Already in MyList; entry could not be updated.");
-            }
-        }
-        if (result.status == CliFileResult.Status.IDENTIFIED) {
-            result.status = outcome == AniDBFileClient.MylistAddOutcome.Result.KEPT
-                    ? CliFileResult.Status.MYLIST_PRESENT
-                    : CliFileResult.Status.MYLIST_ADDED;
-        }
-        recordPersistenceResult(result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
     }
 
     /**
@@ -948,24 +980,22 @@ public final class CliApplication implements AutoCloseable {
     }
 
     /**
-     * Names a rules script without making the user read it: {@code default template}, {@code none} when it has no
-     * active line, {@code custom (5 lines)}, or the file's name for rules from {@code --rules}.
+     * Names the active rules. A fresh profile contains only a commented example.
      */
     static String rulesLabel(String script, Path rulesFile, boolean renameRules) {
-        if (renameRules && rulesFile == null && sameScript(script, new Rules().getRenameRules())) {
-            return "default template";
-        }
         int lines = activeLines(script);
         if (lines == 0) {
-            return "none";
+            return renameRules ? "no active rename rules" : "none";
         }
         String count = plural(lines, "line");
         return rulesFile == null ? "custom (" + count + ")" : rulesFile.getFileName() + " (" + count + ")";
     }
 
-    private static boolean sameScript(String script, String other) {
-        return script != null
-                && script.strip().lines().toList().equals(other.strip().lines().toList());
+    void explainInactiveRenameRules(CliOutput output) {
+        if (output.isTable() && activeLines(rules.getRenameRules()) == 0) {
+            output.notice("Filenames will stay the same. To enable renaming, run `"
+                    + LaunchedCommand.command("rules edit", options) + "`.");
+        }
     }
 
     /** The lines of a rules script the engine acts on: neither blank nor a comment. */
@@ -1030,19 +1060,9 @@ public final class CliApplication implements AutoCloseable {
             }
         }
         if (settings.mylist().on()) {
-            long adds = results.stream()
-                    .filter(result -> result.steps != null
-                            && result.steps.mylist != null
-                            && result.steps.mylist.startsWith("add if absent"))
-                    .count();
-            long kept = results.stream()
-                    .filter(result -> result.steps != null && "already listed (kept)".equals(result.steps.mylist))
-                    .count();
+            long adds = results.stream().filter(CliApplication::matched).count();
             if (adds > 0) {
                 sentences.add("Up to " + adds + " MyList add" + (adds == 1 ? "." : "s."));
-            }
-            if (kept > 0) {
-                sentences.add(kept + " already listed.");
             }
         }
         return sentences.isEmpty() ? null : String.join(" ", sentences);
@@ -1183,8 +1203,16 @@ public final class CliApplication implements AutoCloseable {
      */
     static boolean planCompanionMoves(List<CliFileResult> results, Set<String> mediaExtensions) {
         Set<Path> primarySources = new HashSet<>();
+        Set<Path> linkTargets = new HashSet<>();
         for (CliFileResult result : results) {
             primarySources.add(result.source.toAbsolutePath().normalize());
+            if (Files.isSymbolicLink(result.source)) {
+                try {
+                    linkTargets.add(result.source.toRealPath());
+                } catch (IOException exception) {
+                    failFile(result, "Cannot resolve " + result.source + ": " + usefulMessage(exception));
+                }
+            }
         }
 
         Map<Path, CliFileResult> ownerByCompanion = new HashMap<>();
@@ -1203,7 +1231,7 @@ public final class CliApplication implements AutoCloseable {
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(result.source.getParent())) {
                 stream.forEach(entries::add);
             } catch (IOException exception) {
-                failPlan(
+                failFile(
                         result,
                         "Cannot inspect companion files for " + result.source + ": " + usefulMessage(exception));
                 continue;
@@ -1214,9 +1242,20 @@ public final class CliApplication implements AutoCloseable {
                 Path companionSource = entry.toAbsolutePath().normalize();
                 String companionName = entry.getFileName().toString();
                 if (primarySources.contains(companionSource)
-                        || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+                        || !companionName.startsWith(sourceBase + ".")
                         || FileDiscovery.accepts(entry, mediaExtensions)
-                        || !companionName.startsWith(sourceBase + ".")) {
+                        || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+
+                // A backing file such as episode.mkv.bak may look like a companion of episode.mkv.
+                // Compare real paths in case the folder itself was reached through a link.
+                try {
+                    if (!linkTargets.isEmpty() && linkTargets.contains(entry.toRealPath())) {
+                        continue;
+                    }
+                } catch (IOException exception) {
+                    failFile(result, "Cannot resolve " + entry + ": " + usefulMessage(exception));
                     continue;
                 }
 
@@ -1235,8 +1274,8 @@ public final class CliApplication implements AutoCloseable {
                 if (previous != null) {
                     String detail = "Companion file " + companionSource + " would follow both " + previous.source
                             + " and " + result.source + ".";
-                    failPlan(previous, detail);
-                    failPlan(result, detail);
+                    failFile(previous, detail);
+                    failFile(result, detail);
                     collision = true;
                     continue;
                 }
@@ -1247,7 +1286,7 @@ public final class CliApplication implements AutoCloseable {
                     companionMove.plannedModifiedTime =
                             Files.getLastModifiedTime(companionSource).toMillis();
                 } catch (IOException exception) {
-                    failPlan(result, "Cannot read companion file " + companionSource + ": " + usefulMessage(exception));
+                    failFile(result, "Cannot read companion file " + companionSource + ": " + usefulMessage(exception));
                 }
                 result.companionMoves.add(companionMove);
             }
@@ -1255,8 +1294,8 @@ public final class CliApplication implements AutoCloseable {
         return collision;
     }
 
-    /** Marks a file as failed during planning, keeping any reason it already failed for. */
-    private static void failPlan(CliFileResult result, String detail) {
+    /** Marks a file as failed, keeping any reason it already failed for. */
+    private static void failFile(CliFileResult result, String detail) {
         boolean alreadyFailed = result.status == CliFileResult.Status.FAILED && result.message != null;
         result.status = CliFileResult.Status.FAILED;
         if (!alreadyFailed) {
@@ -1280,7 +1319,8 @@ public final class CliApplication implements AutoCloseable {
         Map<Path, Boolean> caseSensitivityByParent = new HashMap<>();
         boolean collision = false;
         for (CliFileResult result : results) {
-            if (!canApplyMove(result)) {
+            // An unchanged input still owns its path. Another file claiming it is a batch collision.
+            if (!canApplyMove(result) && result.status != CliFileResult.Status.UNCHANGED) {
                 continue;
             }
             collision |= validateDestination(
@@ -1308,10 +1348,6 @@ public final class CliApplication implements AutoCloseable {
             Predicate<Path> caseInsensitiveTarget,
             Map<String, Claim> claims,
             Map<Path, Boolean> caseSensitivityByParent) {
-        if (rulesLeavePathUnchanged(source, target)) {
-            return false;
-        }
-
         Path parentKey = target.getParent().toAbsolutePath().normalize();
         boolean caseInsensitive =
                 caseSensitivityByParent.computeIfAbsent(parentKey, ignored -> caseInsensitiveTarget.test(target));
@@ -1319,23 +1355,23 @@ public final class CliApplication implements AutoCloseable {
         Claim previous = claims.putIfAbsent(targetKey, new Claim(owner, source));
         if (previous != null && !previous.source().equals(source)) {
             String detail = "Multiple files would become " + target + ": " + previous.source() + " and " + source + ".";
-            failPlan(previous.owner(), detail);
-            failPlan(owner, detail);
+            failFile(previous.owner(), detail);
+            failFile(owner, detail);
             return true;
         }
-        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+        if (rulesLeavePathUnchanged(source, target) || !Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
         if (Files.isSymbolicLink(target) || !isCaseOnlyRename(source, target, caseInsensitive)) {
-            failPlan(owner, "Destination already exists: " + target);
+            failFile(owner, "Destination already exists: " + target);
             return false;
         }
         try {
             if (!Files.isSameFile(source, target)) {
-                failPlan(owner, "Destination already exists: " + target);
+                failFile(owner, "Destination already exists: " + target);
             }
         } catch (IOException exception) {
-            failPlan(owner, "Cannot inspect destination: " + target);
+            failFile(owner, "Cannot inspect destination: " + target);
         }
         return false;
     }
@@ -1451,27 +1487,33 @@ public final class CliApplication implements AutoCloseable {
                 throw batch.cancelled(index);
             }
             progress.file(batch.applied.size() + 1, result.source);
+            if (mylistStep != null && connection == null) {
+                batch.connectForWrite(index);
+            }
             boolean moves = canApplyMove(result);
-            String stale = planNoLongerHolds(result, moves);
-            if (stale != null) {
+            if (!validateBeforeApply(result, moves)) {
                 // Nothing has been sent to AniDB or moved for this file yet.
-                result.status = CliFileResult.Status.SKIPPED;
-                result.message = stale;
-                if (result.steps != null) {
-                    result.steps.mylist = result.steps.mylist == null ? null : "skipped";
-                    result.steps.rename = moves ? "skipped" : result.steps.rename;
+                if (result.steps != null && mylistStep != null) {
+                    result.steps.mylist = "skipped";
                 }
                 batch.finish(result, output);
                 continue;
             }
             if (mylistStep != null) {
+                // This may become the final row if the request times out or is interrupted.
+                if (moves && result.steps != null) {
+                    result.steps.rename = "not started";
+                }
                 progress.waitingForAniDB(nextPermittedRequest());
                 applyMylistStep(mylistStep, result, index, batch);
                 if (result.failed()) {
                     // A file whose MyList step failed stays where it is, for the next run to pick up.
-                    if (moves && result.steps != null) {
-                        result.steps.rename = "not started";
-                    }
+                    batch.finish(result, output);
+                    continue;
+                }
+                // AniDB may have taken minutes to reply. The MyList outcome stands, but only move the files
+                // the user approved if the entire set still matches the plan.
+                if (moves && !validateBeforeApply(result, true)) {
                     batch.finish(result, output);
                     continue;
                 }
@@ -1484,9 +1526,6 @@ public final class CliApplication implements AutoCloseable {
                         throw batch.cancelled(index);
                     }
                     result.message = "Stopped before the move.";
-                    if (result.steps != null) {
-                        result.steps.rename = "not started";
-                    }
                     batch.applied.add(result);
                     throw batch.cancelled(index + 1);
                 }
@@ -1547,6 +1586,21 @@ public final class CliApplication implements AutoCloseable {
             this.results = results;
             this.applicable = applicable;
             this.total = total;
+        }
+
+        /** A fully cached plan first needs a session here. A stop during login leaves this file untried. */
+        void connectForWrite(int index) throws CliException {
+            try {
+                connection();
+            } catch (CliException exception) {
+                if (cancellation.cancelled()) {
+                    throw cancelled(index);
+                }
+                throw CliException.stopped(exception, completedBefore(index), total - applied.size());
+            }
+            if (cancellation.cancelled()) {
+                throw cancelled(index);
+            }
         }
 
         void finish(CliFileResult result, CliOutput output) {
@@ -1672,7 +1726,7 @@ public final class CliApplication implements AutoCloseable {
      */
     private CliException cancelled(String finished, List<CliFileResult> completed, int notTried) {
         cancellation.acknowledge();
-        String message = lines(finished, notTried(notTried), "Rerun: " + cancellation.rerunCommand());
+        String message = lines(finished, notTried(notTried), cancellation.recovery(completed));
         return CliException.stopped(CliException.cancelled(message, CliExitCode.CANCELLED), completed, 0);
     }
 
@@ -1710,8 +1764,21 @@ public final class CliApplication implements AutoCloseable {
         return String.join(System.lineSeparator(), present);
     }
 
+    /** A stale plan leaves requested work outstanding, unlike a deliberate exclusion in the preview. */
+    private static boolean validateBeforeApply(CliFileResult result, boolean moves) {
+        String stale = planNoLongerHolds(result, moves);
+        if (stale == null) {
+            return true;
+        }
+        failFile(result, stale + ". Check the files and run again to make a new plan.");
+        if (moves && result.steps != null) {
+            result.steps.rename = "failed";
+        }
+        return false;
+    }
+
     /**
-     * Step 1 of applying a file: whether what the plan assumed still holds. The source and every companion
+     * Whether what the plan assumed still holds. The source and every companion
      * source must be unchanged in size and modification time, and each planned destination must still be free,
      * or for a case-only rename still be the source's own directory entry. Returns why not, or null.
      */
@@ -1751,7 +1818,7 @@ public final class CliApplication implements AutoCloseable {
             if (Files.size(file) == size && Files.getLastModifiedTime(file).toMillis() == modifiedTime) {
                 return null;
             }
-            return file + " changed since the plan was made; run again to plan it afresh.";
+            return file + " changed since the plan was made";
         } catch (IOException exception) {
             return file + " can't be read since the plan was made: " + usefulMessage(exception);
         }
@@ -1913,73 +1980,95 @@ public final class CliApplication implements AutoCloseable {
         if (results.isEmpty()) {
             return results;
         }
-        connection();
-        Mylist newEntry = mylistDefaults(overrides);
-        return applyPlan(
-                results,
-                result -> canContinueAfterIdentify(result),
-                result -> writeMylist(action, result, newEntry, overrides),
-                output);
+        if (action == MylistAction.REMOVE) {
+            Map<Integer, CliFileResult> removals = new HashMap<>();
+            return applyPlan(
+                    results,
+                    CliApplication::canContinueAfterIdentify,
+                    result -> removeMylist(result, removals),
+                    output);
+        }
+        return applyPlan(results, CliApplication::canContinueAfterIdentify, mylistAddStep(overrides), output);
     }
 
-    /** Makes the MyList change {@code action} asks for on one identified file. */
-    private void writeMylist(MylistAction action, CliFileResult result, Mylist newEntry, MylistOverrides overrides)
+    /** Aliases can share a MyList ID. Report every path but send only one delete for the entry. */
+    private void removeMylist(CliFileResult result, Map<Integer, CliFileResult> removals)
             throws IOException, AniDBException {
-        switch (action) {
-            case ADD -> {
-                switch (sendMylistAdd(result, newEntry, overrides)) {
-                    case CREATED -> result.status = CliFileResult.Status.MYLIST_ADDED;
-                    case EDITED -> {
-                        result.status = CliFileResult.Status.MYLIST_ADDED;
-                        result.message = "Already in MyList; entry updated.";
-                    }
-                    case KEPT -> {
-                        // The user asked only that the file be listed; their entry stays as it was.
-                        result.status = CliFileResult.Status.MYLIST_PRESENT;
-                        result.message = "already listed (kept)";
-                    }
-                    default -> {
-                        // The entry exists but AniDB rejected the edit, so the requested fields were not
-                        // applied; reporting success here would be a lie.
-                        result.status = CliFileResult.Status.FAILED;
-                        result.message =
-                                valueOr(connection.getLastError(), "Already in MyList; entry could not be updated.");
-                    }
-                }
-                recordPersistenceResult(
-                        result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
-            }
-            case REMOVE -> {
-                if (result.job.mylistId <= 0) {
-                    result.status = CliFileResult.Status.MYLIST_ABSENT;
-                    result.message = "File is not in MyList.";
-                } else if (connection.removeFromMylist(
-                        result.job.mylistId, result.source.getFileName().toString())) {
-                    result.job.mylistId = 0;
-                    result.status = CliFileResult.Status.MYLIST_REMOVED;
-                    recordPersistenceResult(
-                            result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
-                } else {
-                    throw new IOException(connection.getLastError());
-                }
-            }
-            case STATUS -> throw new IllegalArgumentException("mylist status changes nothing");
+        int id = result.job.mylistId;
+        if (id <= 0) {
+            result.status = CliFileResult.Status.MYLIST_ABSENT;
+            result.message = "File is not in MyList.";
+            return;
         }
+        CliFileResult previous = removals.putIfAbsent(id, result);
+        if (previous != null) {
+            if (previous.status == CliFileResult.Status.FAILED) {
+                throw new IOException(previous.message);
+            }
+            result.status = CliFileResult.Status.MYLIST_ABSENT;
+            result.message = "Already absent after processing " + previous.source + ".";
+        } else {
+            switch (connection.removeMylistEntry(id, result.source.getFileName().toString())) {
+                case REMOVED -> result.status = CliFileResult.Status.MYLIST_REMOVED;
+                case ABSENT -> {
+                    result.status = CliFileResult.Status.MYLIST_ABSENT;
+                    result.message = "The entry was already absent from MyList.";
+                }
+                case FAILED -> throw new IOException(connection.getLastError());
+            }
+        }
+        result.job.mylistId = 0;
+        recordPersistenceResult(result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
     }
 
-    /**
-     * Sends the MyList add for one identified file and returns what AniDB did with it. A new entry is
-     * {@code newEntry}; an existing one changes only in the fields {@code overrides} gives. A failed request
-     * throws.
-     */
-    private AniDBFileClient.MylistAddOutcome.Result sendMylistAdd(
-            CliFileResult result, Mylist newEntry, MylistOverrides overrides) throws IOException, AniDBException {
-        AniDBFileClient.MylistAddOutcome outcome = connection.addToMylist(result.job, newEntry, overrides.edit());
-        if (!outcome.succeeded()) {
-            throw new IOException(connection.getLastError());
+    /** MYLISTADD addresses a file ID, even when WebAOM has no entry ID yet. Apply each edit once per run. */
+    private ApplyStep mylistAddStep(MylistOverrides overrides) {
+        Mylist newEntry = mylistDefaults(overrides);
+        AniDBFileClient.MylistEdit edit = overrides.edit();
+        Map<Integer, Integer> listed = new HashMap<>();
+        return result -> {
+            int fileId = result.job.anidbFile.getFileId();
+            Integer entryId = listed.get(fileId);
+            MylistAddOutcome outcome = entryId == null
+                    ? connection.addToMylist(result.job, newEntry, edit)
+                    : new MylistAddOutcome(entryId, MylistAddOutcome.Result.KEPT);
+            if (!outcome.succeeded()) {
+                throw new IOException(connection.getLastError());
+            }
+            result.job.mylistId = outcome.listEntryId();
+            if (outcome.result() != MylistAddOutcome.Result.EDIT_REJECTED) {
+                listed.put(fileId, result.job.mylistId);
+            }
+            reportMylistAdd(result, outcome.result());
+            recordPersistenceResult(
+                    result, AppContext.databaseManager.update(0, result.job, DatabaseManager.INDEX_JOB));
+        };
+    }
+
+    /** A process row keeps any independent rename outcome, including a failed destination check. */
+    private void reportMylistAdd(CliFileResult result, MylistAddOutcome.Result outcome) {
+        if (result.steps != null) {
+            result.steps.mylist = switch (outcome) {
+                case CREATED -> "added";
+                case EDITED -> "edited";
+                case KEPT -> "kept";
+                default -> "failed";
+            };
         }
-        result.job.mylistId = outcome.listEntryId();
-        return outcome.result();
+        if (outcome == MylistAddOutcome.Result.EDIT_REJECTED) {
+            failFile(result, valueOr(connection.getLastError(), "Already in MyList; entry could not be updated."));
+        } else if (result.status == CliFileResult.Status.IDENTIFIED) {
+            result.status = outcome == MylistAddOutcome.Result.KEPT
+                    ? CliFileResult.Status.MYLIST_PRESENT
+                    : CliFileResult.Status.MYLIST_ADDED;
+            if (result.steps == null) {
+                result.message = switch (outcome) {
+                    case EDITED -> "Already in MyList; entry updated.";
+                    case KEPT -> "already listed (kept)";
+                    default -> null;
+                };
+            }
+        }
     }
 
     /**
@@ -1988,10 +2077,18 @@ public final class CliApplication implements AutoCloseable {
      */
     private List<CliFileResult> mylistStatus(List<Path> inputs, CliOutput output) throws CliException {
         List<CliFileResult> results = new ArrayList<>();
-        for (Path file : discover(inputs, output)) {
+        List<Path> files = discover(inputs, output);
+        for (Path file : files) {
+            Job job = AppContext.jobs.add(file.toFile());
+            if (job != null && job.storedStatus == DatabaseManager.JOB_READ_FAILED) {
+                throw CliException.stopped(
+                        new CliException(
+                                "Could not read the WebAOM database for " + file + ".", CliExitCode.NEEDS_USER),
+                        results,
+                        files.size() - results.size());
+            }
             CliFileResult result = new CliFileResult(file);
             results.add(result);
-            Job job = AppContext.jobs.add(file.toFile());
             if (job == null) {
                 result.status = CliFileResult.Status.FAILED;
                 result.message = "File is already queued.";
@@ -2003,14 +2100,16 @@ public final class CliApplication implements AutoCloseable {
                 result.hashes = jobHashes(job);
                 result.status = CliFileResult.Status.UNKNOWN;
                 result.message = "AniDB had no such file when WebAOM last looked it up. Run `"
-                        + LaunchedCommand.command("identify --refresh") + "` to look it up again.";
+                        + LaunchedCommand.command("identify --refresh", options) + " "
+                        + LaunchedCommand.quote(file.toString()) + "` to look it up again.";
                 output.emit(result);
                 continue;
             }
             if (!isIdentified(job)) {
                 result.status = CliFileResult.Status.NOT_CACHED;
                 result.message = "WebAOM has no identification stored for this file. Run `"
-                        + LaunchedCommand.command("identify") + "` to look it up.";
+                        + LaunchedCommand.command("identify", options) + " " + LaunchedCommand.quote(file.toString())
+                        + "` to look it up.";
                 output.emit(result);
                 continue;
             }
@@ -2064,23 +2163,23 @@ public final class CliApplication implements AutoCloseable {
             return new MylistOverrides(null, null, null, null, null);
         }
 
-        /** The fields given, as a preview names them ({@code watched, storage}), or null when none was. */
+        /** The requested changes, including empty values that will clear fields. */
         String describe() {
             List<String> fields = new ArrayList<>();
             if (state != null) {
-                fields.add("state");
+                fields.add("state=" + MylistStates.toLocationDisplayName(state));
             }
             if (watched != null) {
                 fields.add(watched ? "watched" : "unwatched");
             }
             if (source != null) {
-                fields.add("source");
+                fields.add("source=\"" + CliOutput.escape(source) + "\"");
             }
             if (storage != null) {
-                fields.add("storage");
+                fields.add("storage=\"" + CliOutput.escape(storage) + "\"");
             }
             if (other != null) {
-                fields.add("other");
+                fields.add("other=\"" + CliOutput.escape(other) + "\"");
             }
             return fields.isEmpty() ? null : String.join(", ", fields);
         }
@@ -2109,7 +2208,7 @@ public final class CliApplication implements AutoCloseable {
                     true);
         } else {
             // A diagnosis must not upgrade the schema either: that would lock out older WebAOM versions.
-            String failure = openDatabase(options, false);
+            String failure = openDatabase(options, false, null);
             DatabaseManager manager = AppContext.databaseManager;
             if (failure != null) {
                 output.printCheck("database", "Database", failure, false);
@@ -2135,14 +2234,15 @@ public final class CliApplication implements AutoCloseable {
             output.printCheck(
                     "credentials",
                     "Credentials",
-                    UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login")),
+                    UNREADABLE_CREDENTIALS_MESSAGE.formatted(LaunchedCommand.command("login", options)),
                     false);
             healthy = false;
         } else if (username == null || resolvedPassword() == null) {
             output.printCheck(
                     "credentials",
                     "Credentials",
-                    "missing (run `" + LaunchedCommand.command("login") + "` or set WEBAOM_USERNAME/WEBAOM_PASSWORD)",
+                    "missing (run `" + LaunchedCommand.command("login", options)
+                            + "` or set WEBAOM_USERNAME/WEBAOM_PASSWORD)",
                     false);
             healthy = false;
         } else {
@@ -2167,7 +2267,7 @@ public final class CliApplication implements AutoCloseable {
         String password = resolvedPassword();
         if (username == null || password == null) {
             throw new CliException(
-                    "AniDB credentials are missing. Run `" + LaunchedCommand.command("login")
+                    "AniDB credentials are missing. Run `" + LaunchedCommand.command("login", options)
                             + "` or set WEBAOM_USERNAME and WEBAOM_PASSWORD.",
                     CliExitCode.NEEDS_USER);
         }
@@ -2431,7 +2531,15 @@ public final class CliApplication implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
+    public void close() throws CliException {
+        CliException failure = disconnect();
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    private synchronized CliException disconnect() {
+        CliException failure = null;
         if (shutdownHook != null) {
             try {
                 Runtime.getRuntime().removeShutdownHook(shutdownHook);
@@ -2443,8 +2551,11 @@ public final class CliApplication implements AutoCloseable {
         if (connection != null) {
             try {
                 connection.logout();
-            } catch (Exception ignored) {
-                // Best-effort logout.
+            } catch (AniDBException exception) {
+                // Logout is best effort, but a scheduler must still learn about a ban on the last packet.
+                if (exception.is(AniDBException.USER_BANNED)) {
+                    failure = anidbFailure(exception);
+                }
             } finally {
                 connection.disconnect();
                 connection = null;
@@ -2458,6 +2569,7 @@ public final class CliApplication implements AutoCloseable {
             AppContext.databaseManager.shutdown();
             AppContext.databaseManager = null;
         }
+        return failure;
     }
 
     private static Path expandHome(Path path) {

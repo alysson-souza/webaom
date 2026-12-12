@@ -207,16 +207,29 @@ public class AniDBFileClient extends AniDBConnection {
         return parameters.append("&edit=1").toString();
     }
 
+    /** Whether the requested entry is absent after the desktop removal. */
     public boolean removeFromMylist(int listEntryId, String fileName) throws AniDBException {
+        return removeMylistEntry(listEntryId, fileName) != MylistRemoveOutcome.FAILED;
+    }
+
+    /** The result of a MYLISTDEL request, including an entry removed since the FILE lookup. */
+    public enum MylistRemoveOutcome {
+        REMOVED,
+        ABSENT,
+        FAILED
+    }
+
+    /** Removes one entry, distinguishing an already absent entry from a refused request. */
+    public MylistRemoveOutcome removeMylistEntry(int listEntryId, String fileName) throws AniDBException {
         AniDBConnectionResponse response = send("MYLISTDEL", "lid=" + listEntryId, true);
         switch (response.code) {
             case AniDBConnectionResponse.MYLIST_ENTRY_DELETED:
-                return true;
+                return MylistRemoveOutcome.REMOVED;
             case AniDBConnectionResponse.NO_SUCH_MYLIST_ENTRY:
-                return false;
+                return MylistRemoveOutcome.ABSENT;
             default:
                 error(response.message + " (" + fileName + ")");
         }
-        return false;
+        return MylistRemoveOutcome.FAILED;
     }
 }

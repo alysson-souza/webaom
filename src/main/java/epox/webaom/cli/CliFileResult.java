@@ -75,8 +75,8 @@ public final class CliFileResult {
         /** {@code matched}, {@code unknown} or {@code failed}. */
         public String identify;
         /**
-         * In a preview, the action: {@code add if absent}, {@code already listed (kept)}, or {@code add if absent;
-         * otherwise set ...} when field options were given. Once applied: {@code added}, {@code edited},
+         * In a preview, the conditional add or edit, including the fields and values given.
+         * Once applied: {@code added}, {@code edited},
          * {@code kept}, {@code failed}, {@code outcome unknown} or {@code skipped}.
          */
         public String mylist;

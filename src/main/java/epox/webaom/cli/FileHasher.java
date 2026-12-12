@@ -24,6 +24,7 @@ import epox.webaom.hash.Sha1Hash;
 import epox.webaom.hash.TthHash;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
@@ -63,8 +64,14 @@ public final class FileHasher {
         long hashed = 0;
         progress.hashed(0, size);
         try (InputStream input = Files.newInputStream(path)) {
-            int read;
-            while ((read = input.read(buffer)) >= 0) {
+            while (true) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Hashing cancelled.");
+                }
+                int read = input.read(buffer);
+                if (read < 0) {
+                    break;
+                }
                 for (HashAlgorithm algorithm : algorithms.values()) {
                     algorithm.update(buffer, 0, read);
                 }

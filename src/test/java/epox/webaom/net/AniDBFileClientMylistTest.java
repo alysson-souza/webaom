@@ -210,6 +210,15 @@ class AniDBFileClientMylistTest {
     }
 
     @Test
+    void removingAnEntryThatAlreadyDisappearedLeavesMylistInTheRequestedState() throws Exception {
+        AniDBFileClient client = spy(new AniDBFileClient(null, settings()));
+        doReturn(response("411 NO SUCH MYLIST ENTRY\n")).when(client).send("MYLISTDEL", "lid=654", true);
+
+        assertEquals(AniDBFileClient.MylistRemoveOutcome.ABSENT, client.removeMylistEntry(654, "episode.mkv"));
+        assertTrue(client.removeFromMylist(654, "episode.mkv"));
+    }
+
+    @Test
     void refusesLoginPromptWhenDisabled() {
         AniDBFileClient client = new AniDBFileClient(null, settings());
         client.setLoginPromptEnabled(false);

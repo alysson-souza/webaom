@@ -48,6 +48,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CliApplicationRenameCharacterizationTest {
     @TempDir
@@ -194,6 +196,24 @@ class CliApplicationRenameCharacterizationTest {
     }
 
     @Test
+    void renamingALinkNeverTakesItsBackingFileAsACompanion() throws Exception {
+        Path backing = Files.writeString(tempDirectory.resolve("episode.mkv.bak"), "video");
+        Path link = createSymbolicLinkOrSkip(tempDirectory.resolve("episode.mkv"), backing.getFileName());
+        Files.writeString(tempDirectory.resolve("episode.en.srt"), "subtitle");
+        when(jobs.add(link.toFile())).thenReturn(identifiedJob(link));
+
+        CliFileResult result = application(renameRules("renamed"))
+                .rename(List.of(link), false, true, null, silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.RENAMED, result.status, result.message);
+        assertTrue(Files.exists(backing));
+        assertTrue(Files.isSymbolicLink(result.target));
+        assertTrue(Files.isSameFile(backing, result.target));
+        assertEquals("subtitle", Files.readString(tempDirectory.resolve("renamed.en.srt")));
+    }
+
+    @Test
     void aFileSymlinkWhoseDestinationIsInAnotherDirectoryIsSkipped() throws Exception {
         Path library = Files.createDirectories(tempDirectory.resolve("library"));
         Path original = Files.writeString(library.resolve("original.mkv"), "video");
@@ -286,7 +306,7 @@ class CliApplicationRenameCharacterizationTest {
         Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
         Job job = identifiedJob(source);
         when(jobs.add(source.toFile())).thenReturn(job);
-        RuleDocument override = new RuleDocument("DO SET 'override'", "# no move rule");
+        RuleDocument override = RuleDocument.parse("[rename]\nDO  SET 'override'\n[move]\n# no move rule");
 
         CliFileResult result = application(renameRules("configured"))
                 .rename(List.of(source), true, false, override, silentOutput())
@@ -294,6 +314,25 @@ class CliApplicationRenameCharacterizationTest {
 
         assertEquals(CliFileResult.Status.RENAME_PLANNED, result.status);
         assertEquals(tempDirectory.resolve("override.mkv"), result.target);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DO INVALID 'name'", "IF A(Anime DO SET 'name'", "IF A([) DO SET 'name'"})
+    void aBrokenSavedScriptIsAFileFailureInsteadOfAnUnchangedRename(String broken) throws Exception {
+        Path source = Files.writeString(tempDirectory.resolve("episode.mkv"), "video");
+        when(jobs.add(source.toFile())).thenReturn(identifiedJob(source));
+        Rules rules = renameRules("discarded");
+        rules.setRenameRules("# existing script\n" + broken);
+
+        CliFileResult result = application(rules)
+                .rename(List.of(source), true, true, null, silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.FAILED, result.status);
+        assertTrue(result.message.contains("rename rule"), result.message);
+        assertTrue(result.message.contains("line 2"), result.message);
+        assertTrue(result.message.contains("episode.mkv"), result.message);
+        assertTrue(Files.exists(source));
     }
 
     @Test
@@ -387,7 +426,7 @@ class CliApplicationRenameCharacterizationTest {
                 .rename(List.of(source), false, true, null, output(err))
                 .getFirst();
 
-        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.failed());
         assertTrue(result.message.contains("changed since the plan"), result.message);
         assertTrue(Files.exists(source));
         assertFalse(Files.exists(tempDirectory.resolve("renamed.mkv")));
@@ -406,7 +445,7 @@ class CliApplicationRenameCharacterizationTest {
                 .rename(List.of(source), false, true, null, output(err))
                 .getFirst();
 
-        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.failed());
         assertTrue(result.message.contains(subtitle.toString()), result.message);
         assertTrue(Files.exists(source));
         assertTrue(Files.exists(subtitle));
@@ -425,8 +464,9 @@ class CliApplicationRenameCharacterizationTest {
                 .rename(List.of(source), false, true, null, output(err))
                 .getFirst();
 
-        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.failed());
         assertTrue(result.message.contains("Destination now exists: " + target), result.message);
+        assertTrue(result.message.contains("run again"), result.message);
         assertEquals("arrived meanwhile", Files.readString(target));
         assertTrue(Files.exists(source));
     }
@@ -540,7 +580,7 @@ class CliApplicationRenameCharacterizationTest {
         return job;
     }
 
-    private static Path createSymbolicLinkOrSkip(Path link, Path target) {
+    static Path createSymbolicLinkOrSkip(Path link, Path target) {
         try {
             return Files.createSymbolicLink(link, target);
         } catch (Exception exception) {

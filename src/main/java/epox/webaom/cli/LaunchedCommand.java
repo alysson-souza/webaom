@@ -16,15 +16,21 @@
 
 package epox.webaom.cli;
 
+import epox.webaom.Options;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import picocli.CommandLine.Model.OptionSpec;
+import picocli.CommandLine.ParseResult;
 
 /**
  * The command the user typed to start WebAOM, for usage hints and rerun lines: {@code webaom-cli} from the
@@ -58,6 +64,17 @@ public final class LaunchedCommand {
         return current() + " " + subcommand;
     }
 
+    static String command(String subcommand, Options options) {
+        return command(subcommand, Path.of(options.getFilePath()));
+    }
+
+    static String command(String subcommand, Path profile) {
+        String command = command(subcommand);
+        return profile == null || profile.equals(CliApplication.defaultConfigPath())
+                ? command
+                : command + " --config " + quote(profile.toString());
+    }
+
     /** The launched command followed by {@code arguments}, for a line that runs the same command again. */
     public static String withArguments(List<String> arguments) {
         StringBuilder command = new StringBuilder(current());
@@ -65,6 +82,61 @@ public final class LaunchedCommand {
             command.append(' ').append(argument.isEmpty() ? "\"\"" : quote(argument));
         }
         return command.toString();
+    }
+
+    /** Keeps option values intact even when they happen to equal the name of a file already moved. */
+    static String recovery(ParseResult parsed, List<CliFileResult> completed) {
+        Set<Path> moved = completed.stream()
+                .filter(result -> result.applied)
+                .map(result -> result.source.toAbsolutePath().normalize())
+                .collect(Collectors.toSet());
+        ParseResult command = parsed;
+        while (command.hasSubcommand()) {
+            command = command.subcommand();
+        }
+        String list = command.matchedOptionValue("--files-from", null);
+        String notice = "";
+        if ("-".equals(list)) {
+            notice =
+                    "Regenerate the input pipeline with the remaining paths before rerunning." + System.lineSeparator();
+        } else if (list != null && !moved.isEmpty()) {
+            notice = "Update " + quote(list) + " to list only the remaining paths before rerunning."
+                    + System.lineSeparator();
+        }
+        if (moved.isEmpty() || !command.hasMatchedPositional(0)) {
+            return notice + "Rerun: " + withArguments(parsed.originalArgs());
+        }
+        List<String> remaining = new ArrayList<>();
+        for (String name : command.matchedPositional(0).originalStringValues()) {
+            Path file = Path.of(name).toAbsolutePath().normalize();
+            if (!moved.contains(file) && !(Files.isSymbolicLink(file) && Files.notExists(file))) {
+                remaining.add(name);
+            }
+        }
+        if (remaining.isEmpty() && list == null) {
+            return "No input paths remain to rerun.";
+        }
+        List<String> arguments = new ArrayList<>();
+        for (ParseResult level = parsed; level != null; level = level.subcommand()) {
+            if (level != parsed) {
+                arguments.add(level.commandSpec().name());
+            }
+            for (OptionSpec option : level.matchedOptionsSet()) {
+                String name = option.longestName();
+                if (Boolean.FALSE.equals(option.getValue())) {
+                    name = option.negatable() ? "--no-" + name.substring(2) : name + "=false";
+                }
+                arguments.add(name);
+                if (option.arity().min() > 0) {
+                    arguments.addAll(option.originalStringValues());
+                }
+            }
+        }
+        if (!remaining.isEmpty()) {
+            arguments.add("--");
+            arguments.addAll(remaining);
+        }
+        return notice + "Rerun: " + withArguments(arguments);
     }
 
     static String resolve(Map<String, String> environment, String appPath, Path codeSource, Path workingDirectory) {
@@ -160,8 +232,22 @@ public final class LaunchedCommand {
                 .toList();
     }
 
-    private static String quote(String value) {
-        return value.chars().anyMatch(Character::isWhitespace) ? '"' + value + '"' : value;
+    static String quote(String value) {
+        if (value.matches("[\\p{L}\\p{N}_@%+=:,./-]+")) {
+            return value;
+        }
+        if (File.separatorChar == '\\') {
+            if (value.matches("[\\p{L}\\p{N}_@+=:,./\\\\-]+")) {
+                return value;
+            }
+            return '"' + value.replace("\"", "\\\"") + '"';
+        }
+        return '"'
+                + value.replace("\\", "\\\\")
+                        .replace("\"", "\\\"")
+                        .replace("$", "\\$")
+                        .replace("`", "\\`")
+                + '"';
     }
 
     private static Path codeSource() {

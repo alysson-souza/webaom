@@ -24,7 +24,10 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import picocli.CommandLine;
 
 class LaunchedCommandTest {
     private static final Path HOME = Path.of("/home/alex");
@@ -159,6 +162,61 @@ class LaunchedCommandTest {
                 "webaom --config \"/srv/web aom/config\" mylist add ./incoming --format jsonl",
                 LaunchedCommand.withArguments(List.of(
                         "--config", "/srv/web aom/config", "mylist", "add", "./incoming", "--format", "jsonl")));
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void aRerunQuotesShellSyntaxInTitlesAndOtherArguments() {
+        assertEquals(
+                "webaom hash \"JoJo's.mkv\" \"[Group] ep & 1.mkv\" \"\\$HOME.mkv\"",
+                LaunchedCommand.withArguments(List.of("hash", "JoJo's.mkv", "[Group] ep & 1.mkv", "$HOME.mkv")));
+    }
+
+    @Test
+    void recoveryKeepsFlagsAndOnlyTheRemainingExplicitInputs() {
+        var parsed = new CommandLine(new Cli())
+                .setCaseInsensitiveEnumValuesAllowed(true)
+                .parseArgs(
+                        "--config",
+                        "my profile",
+                        "process",
+                        "done.mkv",
+                        "--apply",
+                        "--storage",
+                        "done.mkv",
+                        "--no-move",
+                        "--format=jsonl",
+                        "next.mkv");
+        CliFileResult moved = new CliFileResult(Path.of("done.mkv").toAbsolutePath());
+        moved.applied = true;
+        moved.status = CliFileResult.Status.RENAMED;
+        assertEquals(
+                "Rerun: webaom --config \"my profile\" process --apply --storage done.mkv --no-move --format jsonl --"
+                        + " next.mkv",
+                LaunchedCommand.recovery(parsed, List.of(moved)));
+    }
+
+    @Test
+    void recoveryDoesNotTurnOnAnExplicitlyDisabledAction() {
+        var parsed = new CommandLine(new Cli())
+                .setCaseInsensitiveEnumValuesAllowed(true)
+                .parseArgs("rename", "--apply", "--move=false", "done.mkv", "next.mkv");
+        CliFileResult moved = new CliFileResult(Path.of("done.mkv").toAbsolutePath());
+        moved.applied = true;
+        assertEquals(
+                "Rerun: webaom rename --apply --move=false -- next.mkv",
+                LaunchedCommand.recovery(parsed, List.of(moved)));
+    }
+
+    @Test
+    void recoveryExplainsHowToRepeatListInput() {
+        var parsed = new CommandLine(new Cli())
+                .setCaseInsensitiveEnumValuesAllowed(true)
+                .parseArgs("process", "--files-from", "-", "-0", "--apply");
+        assertEquals(
+                "Regenerate the input pipeline with the remaining paths before rerunning." + System.lineSeparator()
+                        + "Rerun: webaom process --files-from - -0 --apply",
+                LaunchedCommand.recovery(parsed, List.of()));
     }
 
     @Test

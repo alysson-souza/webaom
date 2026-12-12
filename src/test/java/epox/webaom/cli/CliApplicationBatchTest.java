@@ -50,6 +50,7 @@ import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
@@ -177,7 +178,7 @@ class CliApplicationBatchTest {
                 .mylist(List.of(file), CliApplication.MylistAction.ADD, CliApplication.MylistOverrides.none(), output)
                 .getFirst();
 
-        assertEquals(CliFileResult.Status.SKIPPED, result.status);
+        assertTrue(result.failed());
         assertTrue(result.message.contains("changed since the plan"), result.message);
         verify(client, never()).addToMylist(any(Job.class), any(), any());
     }
@@ -353,15 +354,46 @@ class CliApplicationBatchTest {
     }
 
     @Test
-    void aCtrlCAfterTheLastFileLeavesNoInterruptToCutTheLogoutShort() throws Exception {
+    void anInterruptedHashIsDistinguishedFromFilesThatWereNeverStarted() throws Exception {
+        List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"));
+        CliCancellation cancellation = cancellation("webaom hash a.mkv b.mkv");
+        CliApplication application = application(identifiedClient());
+        application.setCancellation(cancellation);
+        PrintWriter terminal = CliApplicationRenameCharacterizationTest.onStderr("hashing 0%", cancellation::signal);
+        CliProgress progress = new CliProgress(terminal, true, () -> 100, System::currentTimeMillis);
+        CliOutput output = new CliOutput(
+                new PrintWriter(out, true), terminal, CliOutput.Format.JSON, false, false, CliStyle.plain(), progress);
+        CliException stopped = assertThrows(
+                CliException.class,
+                () -> Cli.runFiles(
+                        output,
+                        CliOutput.ResultView.STANDARD,
+                        cancellation,
+                        () -> application.hash(files, java.util.EnumSet.of(FileHasher.Algorithm.ED2K), output)));
+
+        assertEquals(130, stopped.exitCode());
+        assertEquals("[]", out.toString().strip());
+        assertTrue(stopped.getMessage().contains("Stopped while hashing a.mkv."), stopped.getMessage());
+        assertTrue(stopped.getMessage().contains("1 file was not tried."), stopped.getMessage());
+    }
+
+    @Test
+    void aCtrlCAfterTheLastFileKeepsItsResultAndLeavesNoInterruptToCutTheLogoutShort() {
         CliCancellation cancellation = cancellation("webaom hash a.mkv");
-        CliOutput output = output(CliOutput.Format.JSONL);
+        CliOutput output = output(CliOutput.Format.JSON);
+        CliFileResult finished = new CliFileResult(Path.of("a.mkv"));
+        finished.status = CliFileResult.Status.HASHED;
 
-        Cli.runFiles(output, CliOutput.ResultView.STANDARD, cancellation, () -> {
-            cancellation.signal();
-            return List.of();
-        });
+        CliException stop = assertThrows(
+                CliException.class,
+                () -> Cli.runFiles(output, CliOutput.ResultView.STANDARD, cancellation, () -> {
+                    cancellation.signal();
+                    return List.of(finished);
+                }));
 
+        assertEquals(130, stop.exitCode());
+        assertEquals(
+                "[{\"path\":\"a.mkv\",\"status\":\"hashed\"}]", out.toString().strip());
         assertFalse(Thread.currentThread().isInterrupted());
         assertTrue(err.toString().contains("Stopping…"), err.toString());
     }
@@ -408,10 +440,12 @@ class CliApplicationBatchTest {
                 .thenReturn(new AniDBFileClient.FileLookup(fileFields(), false, null));
         when(client.lookupFile(anyLong(), any(), anyString()))
                 .thenReturn(new AniDBFileClient.FileLookup(fileFields(), false, null));
+        var ids = new HashMap<String, Integer>();
         when(AppContext.cache.parseFileWithPersistence(any(), any(Job.class))).thenAnswer(invocation -> {
             Job job = invocation.getArgument(1);
-            AniDBFile anidbFile = new AniDBFile(4242);
-            anidbFile.setFileId(4242);
+            int fileId = ids.computeIfAbsent(job.ed2kHash, ignored -> 4242 + ids.size());
+            AniDBFile anidbFile = new AniDBFile(fileId);
+            anidbFile.setFileId(fileId);
             anidbFile.setAnime(new Anime(10));
             anidbFile.setEpisode(new Episode(20));
             Group group = new Group(30);

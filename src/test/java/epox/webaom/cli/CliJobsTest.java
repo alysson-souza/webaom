@@ -18,6 +18,7 @@ package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import epox.webaom.Job;
@@ -31,6 +32,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -120,6 +122,57 @@ class CliJobsTest {
         assertEquals(2, invocation.exitCode());
         assertTrue(invocation.err().contains("--anime"), invocation.err());
         assertTrue(invocation.out().isEmpty(), invocation.out());
+    }
+
+    @Test
+    void aFailedMylistAddStillHasMetadataAndAppearsInTheFailedJobs() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE jtb SET lid=0, status=" + Job.FAILED + " WHERE fid=444");
+        }
+
+        Invocation failed = jobs("list", "--status", "failed", "--format", "json");
+        assertEquals(0, failed.exitCode(), failed.err());
+        assertTrue(failed.out().contains("\"status\":\"failed\""), failed.out());
+        assertTrue(failed.out().contains("\"fileId\":444"), failed.out());
+        assertTrue(failed.out().contains("Naruto"), failed.out());
+        assertFalse(jobs("list", "--status", "identified").out().contains(NARUTO_ED2K));
+    }
+
+    @Test
+    void showAndForgetRequireAnIdWhenSeveralJobsShareAPath() throws Exception {
+        storeAmbiguousPath();
+
+        for (String action : new String[] {"show", "forget"}) {
+            Invocation ambiguous = jobs(action, naruto.toString());
+            assertTrue(ambiguous.exitCode() != 0, action);
+            assertTrue(ambiguous.err().contains(NARUTO_ED2K), ambiguous.err());
+            assertTrue(ambiguous.err().contains(UNKNOWN_ED2K), ambiguous.err());
+        }
+        assertEquals(0, jobs("show", NARUTO_ED2K).exitCode());
+        assertEquals(0, jobs("forget", UNKNOWN_ED2K).exitCode());
+        assertTrue(jobs("show", naruto.toString()).out().contains(NARUTO_ED2K));
+    }
+
+    @Test
+    void statusCannotTrustTwoStoredHashesForTheSameFileAndTimestamp() throws Exception {
+        storeAmbiguousPath();
+
+        Invocation status =
+                invoke("mylist", "status", naruto.toString(), "--format", "json", "--config", config.toString());
+
+        assertEquals(0, status.exitCode(), status.err());
+        assertTrue(status.out().contains("\"status\":\"not_cached\""), status.out());
+        assertFalse(status.out().contains("\"anidb\""), status.out());
+    }
+
+    private void storeAmbiguousPath() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE jtb SET did=(SELECT did FROM jtb WHERE fid=444), "
+                    + "name=(SELECT name FROM jtb WHERE fid=444), mtime="
+                    + naruto.toFile().lastModified());
+        }
     }
 
     @Test
@@ -267,6 +320,59 @@ class CliJobsTest {
         assertTrue(status.out().contains("\"status\":\"not_cached\""), status.out());
         assertEquals(version, schemaVersion());
         assertEquals(directories, count("select count(*) from dtb"), "a reading command stored a directory");
+    }
+
+    @Test
+    void aDatabaseMissingARequiredColumnIsUnhealthyAndStatusDoesNotInventCacheMisses() throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("ALTER TABLE jtb DROP COLUMN mtime");
+        }
+
+        Invocation status =
+                invoke("mylist", "status", naruto.toString(), "--format", "json", "--config", config.toString());
+        Invocation doctor = invoke("doctor", "--config", config.toString(), "--format", "json");
+        assertEquals(4, status.exitCode(), status.err());
+        assertFalse(status.out().contains("not_cached"), status.out());
+        assertTrue(status.err().contains("mtime"), status.err());
+        assertEquals(1, doctor.exitCode(), doctor.err());
+        assertTrue(doctor.out().contains("\"check\":\"database\",\"ok\":false"), doctor.out());
+        assertTrue(doctor.out().contains("mtime"), doctor.out());
+        assertEquals(9, schemaVersion());
+    }
+
+    @Test
+    void aQueryFailureAfterOpeningCannotBecomeANotCachedStatus() throws Exception {
+        try (CliApplication application = CliApplication.open(config, false)) {
+            application.openDatabaseForReading();
+            try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                    Statement statement = connection.createStatement()) {
+                statement.executeUpdate("DROP TABLE dtb");
+            }
+
+            PrintWriter discard = new PrintWriter(new StringWriter());
+            CliException failure = assertThrows(
+                    CliException.class,
+                    () -> application.mylist(
+                            List.of(naruto),
+                            CliApplication.MylistAction.STATUS,
+                            CliApplication.MylistOverrides.none(),
+                            new CliOutput(discard, discard, CliOutput.Format.JSON, true, false)));
+            assertEquals(4, failure.exitCode());
+            assertTrue(failure.getMessage().contains("database"), failure.getMessage());
+        }
+    }
+
+    @Test
+    void previewExplainsTheUpgradeWhenItCachesAVerifiedLegacyHash() throws Exception {
+        downgradeTo(8);
+        Invocation preview =
+                invoke("process", "--dry-run", naruto.toString(), "--no-mylist", "--config", config.toString());
+
+        assertEquals(0, preview.exitCode(), preview.err());
+        assertTrue(preview.err().contains("cache"), preview.err());
+        assertTrue(preview.err().contains("older versions"), preview.err());
+        assertEquals(9, schemaVersion());
     }
 
     @Test

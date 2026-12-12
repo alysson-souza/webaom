@@ -243,7 +243,7 @@ class CliTest {
         assertEquals(
                 List.of(
                         "{\"key\":\"configuration\",\"value\":\"" + CliOutput.escape(config.toString()) + "\"}",
-                        "{\"key\":\"rules\",\"value\":\"rename: none | move: none\"}",
+                        "{\"key\":\"rules\",\"value\":\"rename: no active rename rules | move: none\"}",
                         "{\"key\":\"anidb.host\",\"value\":\"api.anidb.net\"}",
                         "{\"key\":\"rename.auto\",\"value\":true}",
                         "{\"key\":\"mylist.add\",\"value\":false}",
@@ -281,7 +281,7 @@ class CliTest {
                 "--format",
                 "jsonl");
         assertTrue(
-                fresh.out().contains("{\"key\":\"rules\",\"value\":\"rename: default template | move: none\"}"),
+                fresh.out().contains("{\"key\":\"rules\",\"value\":\"rename: no active rename rules | move: none\"}"),
                 fresh.out());
     }
 
@@ -357,8 +357,9 @@ class CliTest {
         assertEquals(0, show.exitCode());
         assertEquals(0, path.exitCode());
         assertTrue(show.out().contains("user=<redacted>&password=<redacted>"));
-        assertTrue(show.out().contains("sslpassword=<redacted>"));
-        assertTrue(show.out().contains("clientCertificateKeyStorePassword=<redacted>"));
+        // The connection parser treats the entire remainder after &password= as the password.
+        assertFalse(show.out().contains("sslpassword="));
+        assertFalse(show.out().contains("clientCertificateKeyStorePassword="));
         assertTrue(path.out().contains("db.example/webaom"));
         assertFalse(show.out().contains("alice"));
         assertFalse(show.out().contains("correct-horse"));
@@ -509,7 +510,7 @@ class CliTest {
     @Test
     void identifyReportsMissingCredentialsAsSomethingTheUserMustFix() throws Exception {
         Path file = Files.writeString(temporaryDirectory.resolve("sample.unknown"), "abc");
-        Path config = temporaryDirectory.resolve("identify-config");
+        Path config = temporaryDirectory.resolve("identify config");
         Options options = new Options(config);
         options.setString(Options.STR_DATABASE_URL, "jdbc:sqlite:" + temporaryDirectory.resolve("identify.sqlite"));
         assertTrue(options.saveToFileUnchecked());
@@ -518,6 +519,7 @@ class CliTest {
 
         assertEquals(4, invocation.exitCode());
         assertTrue(invocation.err().contains("AniDB login required to identify these files."));
+        assertTrue(invocation.err().contains("login --config \"" + config + "\""), invocation.err());
     }
 
     @Test
@@ -539,7 +541,8 @@ class CliTest {
             assertEquals(4, identify.exitCode());
             assertTrue(identify.err()
                     .contains("Saved AniDB credentials can't be read on this machine (they were saved under a "
-                            + "different system or OS version). Run `" + LaunchedCommand.command("login")
+                            + "different system or OS version). Run `"
+                            + LaunchedCommand.withArguments(List.of("login", "--config", config.toString()))
                             + "` to save them again."));
         } finally {
             AppContext.userPass.clear();
@@ -572,7 +575,8 @@ class CliTest {
     }
 
     @Test
-    void unsupportedDatabaseUrlFailsWithoutDisclosingIt() {
+    void unsupportedDatabaseUrlFailsWithoutDisclosingIt() throws Exception {
+        Files.writeString(temporaryDirectory.resolve("video.mkv"), "episode");
         Path config = temporaryDirectory.resolve("unsupported-database-config");
         Options options = new Options(config);
         options.setString(Options.STR_DATABASE_URL, "jdbc:oracle:thin:alice/secret@db.example:1521/webaom");
@@ -656,6 +660,7 @@ class CliTest {
 
     @Test
     void identifyRefusesUndeclinedLegacyDatabaseAndPointsToDbUpgrade() throws Exception {
+        Files.writeString(temporaryDirectory.resolve("video.mkv"), "episode");
         Path config = temporaryDirectory.resolve("legacy-database-config");
         Path dbPath = temporaryDirectory.resolve("legacy.sqlite");
         createPreV4Database(dbPath);
@@ -729,7 +734,37 @@ class CliTest {
     }
 
     @Test
+    void aPreviewDoesNotUpgradeTheCacheWhenInputOrLoginIsMissing() throws Exception {
+        Path config = processConfig("preview", false, true);
+        Path database = temporaryDirectory.resolve("preview.sqlite");
+        assertEquals(0, invoke("db", "upgrade", "--config", config.toString()).exitCode());
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("ALTER TABLE jtb DROP COLUMN mtime");
+            statement.executeUpdate("UPDATE vtb SET ver=8");
+        }
+        Path inbox = temporaryDirectory.resolve("inbox");
+        Invocation missing = invoke("--config", config.toString(), "process", "--dry-run", inbox.toString());
+        assertEquals(2, missing.exitCode(), missing.err());
+        assertEquals(8, schemaVersion(database));
+
+        Files.createDirectory(inbox);
+        Invocation empty =
+                invoke("--config", config.toString(), "process", "--dry-run", inbox.toString(), "--format", "json");
+        assertEquals(0, empty.exitCode(), empty.err());
+        assertEquals("[]", empty.out().trim());
+        assertEquals(8, schemaVersion(database));
+
+        Path file = Files.writeString(inbox.resolve("video.mkv"), "episode");
+        Invocation preview = invoke("--config", config.toString(), "process", "--dry-run", file.toString());
+        assertEquals(4, preview.exitCode(), preview.err());
+        assertTrue(preview.err().contains("login required"), preview.err());
+        assertEquals(8, schemaVersion(database));
+    }
+
+    @Test
     void futureSchemaDatabaseDoesNotLeakTheDesktopWarningDialog() throws Exception {
+        Files.writeString(temporaryDirectory.resolve("video.mkv"), "episode");
         Path config = temporaryDirectory.resolve("future-leak-config");
         Path dbPath = temporaryDirectory.resolve("future-leak.sqlite");
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
@@ -1320,6 +1355,7 @@ class CliTest {
         assertTrue(json.err().contains("No files listed"), json.err());
         assertEquals(0, jsonl.exitCode(), jsonl.err());
         assertTrue(jsonl.out().isEmpty());
+        assertFalse(Files.exists(temporaryDirectory.resolve("empty-list.sqlite")));
     }
 
     @Test
@@ -1438,7 +1474,7 @@ class CliTest {
                 false, false, noPrompt, "process", path, "--no-mylist", "--rename", "--no-move", "--config", config);
 
         assertEquals(
-                "Preview with confirmation | 1 file | MyList on (config) | rename: default template (config) | "
+                "Preview with confirmation | 1 file | MyList on (config) | rename: no active rename rules (config) | "
                         + "move: none",
                 asks);
         assertTrue(logged.startsWith("Preview only | 1 file"), logged);
@@ -1446,8 +1482,8 @@ class CliTest {
         assertTrue(dryRun.startsWith("Preview only | 1 file"), dryRun);
         assertTrue(apply.startsWith("Applying | 1 file"), apply);
         assertEquals(
-                "Preview only | 1 file | MyList off (--no-mylist) | rename: default template (--rename) | move: off "
-                        + "(--no-move)",
+                "Preview only | 1 file | MyList off (--no-mylist) | rename: no active rename rules (--rename) | move:"
+                        + " off (--no-move)",
                 options);
     }
 

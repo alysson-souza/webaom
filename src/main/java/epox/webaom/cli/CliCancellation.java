@@ -17,6 +17,8 @@
 package epox.webaom.cli;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.function.Function;
 import org.jline.utils.Signals;
 
 /**
@@ -54,7 +56,7 @@ final class CliCancellation {
     }
 
     private final Thread worker;
-    private final String rerunCommand;
+    private final Function<List<CliFileResult>, String> recovery;
     private final SignalHandling signals;
     private Runnable onFirstSignal = () -> {};
     private Runnable onSecondSignal = () -> {};
@@ -68,8 +70,12 @@ final class CliCancellation {
      * @param rerunCommand the command that runs the batch again, as the user launched it
      */
     CliCancellation(Thread worker, String rerunCommand, SignalHandling signals) {
+        this(worker, completed -> "Rerun: " + rerunCommand, signals);
+    }
+
+    CliCancellation(Thread worker, Function<List<CliFileResult>, String> recovery, SignalHandling signals) {
         this.worker = worker;
-        this.rerunCommand = rerunCommand;
+        this.recovery = recovery;
         this.signals = signals;
     }
 
@@ -146,8 +152,8 @@ final class CliCancellation {
         return cancelled;
     }
 
-    String rerunCommand() {
-        return rerunCommand;
+    String recovery(List<CliFileResult> completed) {
+        return recovery.apply(completed);
     }
 
     /**

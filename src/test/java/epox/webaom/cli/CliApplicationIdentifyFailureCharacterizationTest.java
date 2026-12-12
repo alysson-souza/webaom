@@ -274,7 +274,14 @@ class CliApplicationIdentifyFailureCharacterizationTest {
 
         assertEquals(4, failure.exitCode());
         assertTrue(failure.getMessage().startsWith("AniDB login required to identify these files. Run `"));
-        assertTrue(failure.getMessage().endsWith("login`, then repeat this command."));
+        assertTrue(
+                failure.getMessage()
+                        .endsWith(LaunchedCommand.withArguments(List.of(
+                                        "login",
+                                        "--config",
+                                        tempDirectory.resolve("config").toString()))
+                                + "`, then repeat this command."),
+                failure.getMessage());
         assertNull(freshJob.ed2kHash);
         assertEquals("cached-hash", cachedJob.ed2kHash);
         verify(client, never()).connect();
