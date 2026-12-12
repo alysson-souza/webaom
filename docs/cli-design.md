@@ -405,7 +405,7 @@ parsed and credentials checked (F2) at the same point.
 
 | Invocation | Behaviour |
 | --- | --- |
-| `process PATH` with stdin, stdout and stderr all terminals, `--format table` | Preview, then ask on stderr: `Apply this plan to the 12 files shown? [y/N]` |
+| `process PATH` with stdin, stdout and stderr all terminals, `--format table` | Preview, then ask on stderr, e.g. `Apply this plan to 12 videos and 3 companions? [y/N]` |
 | `process PATH` otherwise (pipe, `\| tee`, `2>log`, cron, `--format json`/`jsonl`) | Preview only, never waits for input |
 | `process PATH --dry-run` | Preview only, never prompts |
 | `process PATH --apply` | Apply without prompting |
@@ -415,10 +415,11 @@ log and the user would see a preview followed by a silent wait, so that case pre
 
 Enter, EOF and Ctrl-C at the prompt leave everything unapplied. Approval covers the inputs and
 destinations shown. A file that changed after the preview, or whose destination or a companion's
-destination became occupied, is skipped and reported instead of applied. A new file that appeared
+destination became occupied, is left in place and counts as a failure. A new file that appeared
 in the folder is not included; it needs a new run.
 
-Re-running with `--apply` after a non-interactive preview is cheap. The preview stores each
+Invalid or empty input leaves the database alone. A preview with files can upgrade the shared
+database to schema 9, which older builds cannot open. The preview stores each
 identification in the database, and a complete cache hit skips hashing and the AniDB file lookup.
 Only the MyList writes and the local moves remain.
 
@@ -428,7 +429,7 @@ A header goes to stderr before the first file is hashed, naming each action and 
 came from:
 
 ```text
-Preview with confirmation | 12 files | MyList on (config) | rename: default template (config) | move: none
+Preview with confirmation | 12 files | MyList on (config) | rename: no active rename rules (config) | move: none
 ```
 
 Each preview row shows the source, the identification, the MyList action and the full destination.
@@ -436,8 +437,8 @@ MyList membership in a preview comes from the last time WebAOM saw the file, whi
 date, so the action says what will happen in each case:
 
 - `add if absent`
-- `already listed (kept)`, when the last lookup found an entry
-- `add if absent; otherwise set storage`, when a field flag was given
+- `listed at last check, add if now absent`, when the last lookup found an entry
+- `add if absent, otherwise set storage="NAS"`, when a field flag was given
 
 The summary counts a file that changes both name and directory once:
 
@@ -493,9 +494,9 @@ Every command that changes something runs in two visible phases.
       the plan leaves where it is needs no destination check. If anything differs, skip the file
       and report why. Nothing has been sent to AniDB for it yet.
    2. Write to MyList, or find it already satisfied.
-   3. Move the file and its companions. The move itself still refuses to overwrite. If a
-      destination was taken between step 1 and now, the row says
-      `mylist: added, move: skipped (destination now exists)` and the file counts as failed.
+   3. Recheck the file, companions and destinations after any MyList request, then move them.
+      A change during the wait leaves the files in place. The row preserves the MyList result
+      and reports the failed move. The move itself still refuses to overwrite.
    4. Write the result row.
 
 Applying one file at a time means a stopped run leaves a consistent library: finished files are
@@ -547,8 +548,9 @@ uncertain and what was not started, with the exact command to run again:
 Rerun: webaom process ./incoming --apply
 ```
 
-The message says "rerun" rather than "resume" because a new scan can pick up files that arrived
-since. The command shown is the one the user launched (F18).
+A new scan can pick up files that arrived since. The rerun command keeps the launcher and
+configuration, and omits explicit paths already moved. For list or pipeline input, regenerate
+the list of remaining files first.
 
 A second Ctrl-C exits at once. Logging out of AniDB is then best effort; the session expires on
 AniDB's side if the logout doesn't get through. stdout can be cut off mid-row, so a `json` array
@@ -643,17 +645,16 @@ Authenticated as alex. Credentials saved.
 
 ### Seeing the rules before the first rename
 
-A fresh config has auto-rename on, the default rename template, and no move rules. The first
+A fresh config has auto-rename on, a commented example template, and no active rename or move rules. The first
 `process` on a terminal stops at the preview, so nobody's files are renamed before they've seen the
 destinations. `process --apply` never prompts, on the first run or any other.
 
 Two places name the active rules without making the user read them:
 
-- The `process` header: `rename: default template | move: none`, or `rename: custom (5 lines)`.
+- The `process` header shows `rename: no active rename rules` or `rename: custom (5 lines)`.
 - `config show`, next to the config path, with the same wording.
 
-A collector setting up a new machine runs `config show`, sees `rename: default template`, and knows
-to restore their rules before the first `process --apply`.
+Use `rules edit` to enable the example or restore custom rules before the first `process --apply`.
 
 ## Contracts
 

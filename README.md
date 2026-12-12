@@ -89,7 +89,11 @@ webaom login
 webaom process ~/Downloads/first-episode
 ```
 
-`process` identifies each file, adds it to MyList, and renames and moves it by your rules, following your settings. It shows the plan before it changes anything. The first line names each action and the rules in use, such as `rename: default template (config) | move: none`, and each file shows its MyList action and full destination. In a terminal, `process` asks before applying the plan. In a script it only shows the plan; add `--apply` to apply it.
+`process` previews each file's MyList action and destination. In a terminal it asks before changing files or MyList. In a script, add `--apply` to make changes. Use `--dry-run` to preview without a prompt.
+
+On a fresh setup, MyList is on and filenames stay the same. Run `webaom rules edit` to enable the example rename rule or write your own. Check the active rules with `webaom config show`.
+
+Previews cache identifications in the shared database. Back it up before using this version for the first time. Once upgraded, the database cannot be opened by older WebAOM versions.
 
 A scheduled job can name every action, so that changing a setting in the desktop app doesn't change the job:
 
@@ -171,7 +175,7 @@ Use `;` for AND, `,` for OR, `!` for NOT.
 
 Plex, Jellyfin, and Emby expect TVDB season and episode numbers such as S01E01. AniDB uses absolute episode numbers. Use [FileBot](https://www.filebot.net/) to convert files after WebAOM renames them.
 
-The expression below expects files renamed with WebAOM's default template:
+The expression below expects files renamed with WebAOM's example template:
 `%ann (%yea) - %enr - %epn [%src-%res][%aud][%dub][%vid]-%grp`
 
 ```bash

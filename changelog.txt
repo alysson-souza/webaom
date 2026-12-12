@@ -8,7 +8,7 @@ Unreleased:
 *Hover over a job to see its full path. Long paths are shortened from the start, so the filename stays visible.
 *Files being hashed show a progress bar.
 *Right-click a column header to choose columns, or pick Reset Columns to return to the default layout.
-*Command line: new `process` command does what Start does in the desktop app. It identifies each file, adds it to MyList, then renames and moves it by your rules. It shows the plan first and asks before changing anything; in scripts, add `--apply`.
+*Command line: new `process` command does what Start does in the desktop app. It identifies each file, adds it to MyList, then renames and moves it by your rules. The preview can save identifications. It asks before changing files or MyList in a terminal. In scripts, add `--apply` to make changes.
 *Command line: new `jobs` command lists, shows and removes the files in the desktop app's Jobs list, without going online.
 *Command line: set WebAOM up without the desktop app. `login` checks your login with AniDB before saving it and can read the password from a file, so it never appears on the command line. There are also new `logout`, `rules set` and `config get` / `config set` commands.
 *Command line: long runs show what they are doing and how long is left, print each result as soon as it is ready, and stop cleanly on Ctrl-C, saying what was finished and the command to run again.
@@ -16,9 +16,9 @@ Unreleased:
 *Command line: exit codes now say why a run stopped: 3 means try again later, 4 means something needs fixing first, and 5 means AniDB has banned you for now. Scripts that check for 1 or 2 may need updating.
 *Command line: `mylist add` no longer overwrites MyList entries you already have. Options such as `--watched` change only that field.
 *Command line: `rename` moves files into another folder only with `--move`, and renames a symlink itself instead of the file it points to. Use `--follow-links` to rename the linked files, as before.
-*Command line: before renaming anything, `rename --apply` checks the whole batch. Two files that would get the same name are both left alone, and a file that changed after the plan was made is skipped.
+*Command line: before renaming anything, `rename --apply` checks the whole batch. Two files that would get the same name are both left alone, and a file that changed after the plan was made stays in place and is reported as failed.
 *The Windows installer adds `webaom-cli` to PATH, and the Debian package adds a `webaom` command.
-*WebAOM now always waits at least 4 seconds between AniDB requests, and only one copy of WebAOM talks to AniDB at a time, so the desktop app and the command line together can't get you banned. A run that does get banned stops straight away.
+*WebAOM now always waits at least 4 seconds between AniDB requests, and only one copy of WebAOM talks to AniDB at a time, so the desktop app and command line share the same request limit. A run that does get banned stops straight away.
 *Your saved AniDB login no longer stops working after a system update.
 *Saving settings no longer undoes changes that another WebAOM window or command saved in the meantime.
 *WebAOM now notices when a file is replaced by a different one of the same size. The database is upgraded automatically, after which older versions of WebAOM can't open it. Commands that only read, such as `doctor` and `jobs list`, leave the database as it is.
