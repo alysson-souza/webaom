@@ -99,8 +99,12 @@ class JobManagerTest {
         File source =
                 Files.writeString(sourceDir.resolve("episode.mkv"), "video").toFile();
         Files.writeString(sourceDir.resolve("episode.srt"), "subtitle");
+        Path extra = Files.writeString(sourceDir.resolve("episode.5.mkv"), "bonus");
+        Path extraSubtitle = Files.writeString(sourceDir.resolve("episode.5.en.srt"), "bonus subtitle");
         File destination = destinationDir.resolve("renamed.mkv").toFile();
         Job job = new Job(source, Job.HASHWAIT);
+        AppContext.jobs.add(job);
+        AppContext.jobs.add(new Job(extra.toFile(), Job.HASHWAIT));
 
         boolean success = JobManager.updatePath(job, destination);
 
@@ -110,6 +114,90 @@ class JobManagerTest {
         assertTrue(destination.exists());
         assertFalse(source.exists());
         assertTrue(destinationDir.resolve("renamed.srt").toFile().exists());
+        assertTrue(Files.exists(extra));
+        assertTrue(Files.exists(extraSubtitle));
+    }
+
+    @Test
+    void jobManagerUpdatePath_renameThatKeepsTheNameAsPrefix_doesNotTakeTheRenamedFileAlongAsASibling()
+            throws IOException {
+        File source = Files.writeString(tempDir.resolve("Show.mkv"), "video").toFile();
+        Files.writeString(tempDir.resolve("Show.srt"), "subtitle");
+        File destination = tempDir.resolve("Show.1080p.mkv").toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+
+        boolean success = JobManager.updatePath(job, destination);
+
+        assertTrue(success);
+        assertEquals(destination.getAbsolutePath(), job.currentFile.getAbsolutePath());
+        assertEquals("video", Files.readString(tempDir.resolve("Show.1080p.mkv")));
+        assertFalse(Files.exists(tempDir.resolve("Show.1080p.1080p.mkv")));
+        assertEquals("subtitle", Files.readString(tempDir.resolve("Show.1080p.srt")));
+    }
+
+    @Test
+    void jobManagerUpdatePath_renameWithinAFolderReachedThroughASymlink_doesNotRenameTheFileTwice() throws IOException {
+        Path realFolder = Files.createDirectory(tempDir.resolve("real"));
+        Path linkedFolder = Files.createSymbolicLink(tempDir.resolve("linked"), realFolder);
+        File source =
+                Files.writeString(linkedFolder.resolve("Show.mkv"), "video").toFile();
+        File destination = realFolder.resolve("Show.1080p.mkv").toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+        Path extra = Files.writeString(realFolder.resolve("Show.5.mkv"), "bonus");
+        AppContext.jobs.add(new Job(extra.toFile(), Job.HASHWAIT));
+
+        boolean success = JobManager.updatePath(job, destination);
+
+        assertTrue(success);
+        assertEquals("video", Files.readString(realFolder.resolve("Show.1080p.mkv")));
+        assertTrue(Files.exists(extra));
+        assertFalse(Files.exists(realFolder.resolve("Show.1080p.1080p.mkv")));
+    }
+
+    @Test
+    void jobManagerUpdatePath_renameInAFolderReachedThroughASymlink_keepsTheSymlink() throws IOException {
+        Path realFolder = Files.createDirectory(tempDir.resolve("real"));
+        Path linkedFolder = Files.createSymbolicLink(tempDir.resolve("linked"), realFolder);
+        File source =
+                Files.writeString(linkedFolder.resolve("Show.mkv"), "video").toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+
+        assertTrue(JobManager.updatePath(
+                job, linkedFolder.resolve("Show S01E01.mkv").toFile()));
+
+        assertTrue(Files.isSymbolicLink(linkedFolder));
+        assertEquals("video", Files.readString(linkedFolder.resolve("Show S01E01.mkv")));
+    }
+
+    @Test
+    void jobManagerUpdatePath_destinationNameTheFileSystemListsInAnotherUnicodeForm_isRenamedOnce() throws IOException {
+        File source = Files.writeString(tempDir.resolve("Show.mkv"), "video").toFile();
+        Files.writeString(tempDir.resolve("Show.srt"), "subtitle");
+        // "e" followed by a combining acute accent; macOS lists the name back with a single "é".
+        String destinationName = "Show.Cafe\u0301.mkv";
+        File destination = tempDir.resolve(destinationName).toFile();
+        Job job = new Job(source, Job.HASHWAIT);
+
+        assertTrue(JobManager.updatePath(job, destination));
+
+        assertTrue(destination.exists());
+        assertEquals("video", Files.readString(destination.toPath()));
+        assertEquals("subtitle", Files.readString(tempDir.resolve("Show.Cafe\u0301.srt")));
+        try (java.util.stream.Stream<Path> listed = Files.list(tempDir)) {
+            assertEquals(2, listed.count());
+        }
+    }
+
+    @Test
+    void jobManagerUpdatePath_companionHardLinkedToTheVideo_isRenamedWithIt() throws IOException {
+        File source = Files.writeString(tempDir.resolve("Show.mkv"), "video").toFile();
+        Files.createLink(tempDir.resolve("Show.alternate.mkv"), source.toPath());
+        Job job = new Job(source, Job.HASHWAIT);
+
+        assertTrue(JobManager.updatePath(job, tempDir.resolve("Show S01E01.mkv").toFile()));
+
+        assertTrue(Files.exists(tempDir.resolve("Show S01E01.alternate.mkv")));
+        assertFalse(Files.exists(tempDir.resolve("Show.alternate.mkv")));
     }
 
     @Test

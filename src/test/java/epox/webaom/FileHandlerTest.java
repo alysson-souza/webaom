@@ -122,4 +122,15 @@ class FileHandlerTest {
                 .createFileFilter()
                 .accept(tempDir.resolve("episode.unknown").toFile()));
     }
+
+    @Test
+    void createFileFilter_treatsALeadingDotAsAHiddenFileNotAnExtension() {
+        FileHandler fileHandler = new FileHandler();
+        fileHandler.addExtension("mkv");
+        java.io.FileFilter filter = fileHandler.createFileFilter();
+
+        // Only the name matters, so the hidden file need not exist.
+        assertFalse(filter.accept(tempDir.resolve(".mkv").toFile()));
+        assertTrue(filter.accept(tempDir.resolve("episode.mkv").toFile()));
+    }
 }

@@ -94,7 +94,7 @@ public class Cache {
     public String toString() {
         return "Anime: " + cacheMaps[DatabaseManager.INDEX_ANIME].size() + ", Episode: "
                 + cacheMaps[DatabaseManager.INDEX_EPISODE].size() + ", Group: "
-                + cacheMaps[DatabaseManager.INDEX_ANIME].size();
+                + cacheMaps[DatabaseManager.INDEX_GROUP].size();
     }
 
     public void clear() {
@@ -198,15 +198,13 @@ public class Cache {
         file.getAnime().episodeCount = Integer.parseInt(fields[fieldIndex++]);
         file.getAnime().latestEpisode = Integer.parseInt(fields[fieldIndex++]);
 
-        try {
-            file.getAnime().year = Integer.parseInt(fields[fieldIndex++].substring(0, 4));
-        } catch (Exception ex) {
-            file.getAnime().year = 0;
-        }
-        try {
-            file.getAnime().endYear = Integer.parseInt(fields[fieldIndex - 1].substring(5, 9));
-        } catch (Exception ex) {
-            file.getAnime().endYear = file.getAnime().year;
+        // An unreadable year keeps what the cache already knew; a new anime stays at 0 (unknown).
+        String years = fields[fieldIndex++];
+        int startYear = parseYear(years, 0);
+        if (startYear > 0) {
+            int endYear = parseYear(years, 5);
+            file.getAnime().year = startYear;
+            file.getAnime().endYear = endYear > 0 ? endYear : startYear;
         }
         file.getAnime().type = fields[fieldIndex++];
         file.getAnime().romajiTitle = fields[fieldIndex++];
@@ -229,6 +227,18 @@ public class Cache {
         job.anidbFile = file;
         treeAdd(job);
         return new FileParseResult(file, animePersisted && episodePersisted && groupPersisted && filePersisted);
+    }
+
+    /** Reads the four-digit year starting at {@code start}, or returns 0 when there is none. */
+    private static int parseYear(String years, int start) {
+        if (years.length() < start + 4) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(years.substring(start, start + 4));
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
     }
 
     /** Result of parsing AniDB metadata and attempting to persist its related cache rows. */

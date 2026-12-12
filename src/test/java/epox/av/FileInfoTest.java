@@ -19,9 +19,11 @@ package epox.av;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
@@ -96,22 +98,18 @@ class FileInfoTest {
     }
 
     @Test
-    void malformedXmlIsSilentlyRetainedAsAnEmptyUninitializedResult() throws Exception {
+    void malformedXmlIsReportedToTheCallerAsAnIoException() {
         ByteArrayOutputStream errors = new ByteArrayOutputStream();
         PrintStream previousErr = System.err;
-        FileInfo info;
+        IOException error;
         try {
             System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
-            info = new FileInfo("<file><vid>");
+            error = assertThrows(IOException.class, () -> new FileInfo("<file><vid>"));
         } finally {
             System.setErr(previousErr);
         }
 
-        // TODO: Review whether FileInfo should report malformed XML instead of swallowing the parser exception.
-        assertNull(info.m_xml);
-        assertTrue(info.vid.isEmpty());
-        assertTrue(info.aud.isEmpty());
-        assertTrue(info.sub.isEmpty());
-        assertFalse(errors.toString(StandardCharsets.UTF_8).isEmpty());
+        assertTrue(error.getMessage().startsWith("Malformed file info: "));
+        assertEquals("", errors.toString(StandardCharsets.UTF_8));
     }
 }

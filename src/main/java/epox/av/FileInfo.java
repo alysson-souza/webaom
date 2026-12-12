@@ -21,9 +21,11 @@ import epox.webaom.data.AttributeMap;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.Vector;
+import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 import org.xml.sax.XMLReader;
 import org.xml.sax.helpers.DefaultHandler;
 
@@ -55,6 +57,11 @@ public class FileInfo {
         dump(sub);
     }
 
+    /**
+     * Reads the tracks from file info XML.
+     *
+     * @throws IOException if the XML is malformed or no parser is available
+     */
     public void byXml(String str) throws IOException {
         try {
             MyHandler myh = new MyHandler();
@@ -62,10 +69,12 @@ public class FileInfo {
             SAXParser parser = factory.newSAXParser();
             XMLReader xml = parser.getXMLReader();
             xml.setContentHandler(myh);
+            // Without an error handler the parser also prints fatal errors to stderr.
+            xml.setErrorHandler(myh);
             xml.parse(new InputSource(new StringReader(str)));
             m_xml = str.replaceAll("[\r\n\t]", "").replaceAll(" {2}", " ");
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (SAXException | ParserConfigurationException e) {
+            throw new IOException("Malformed file info: " + e.getMessage(), e);
         }
     }
 

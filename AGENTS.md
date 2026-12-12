@@ -132,6 +132,8 @@ To add schema version N:
 1. Add the upgrade file for each dialect and append it to every `SQL_FILES`.
 2. End each upgrade file with `UPDATE vtb SET ver=N;`.
 3. Bump the `INSERT INTO vtb VALUES (...)` at the end of `db00.sql` and `db00c.sql` to N.
+4. If N adds a column `SQL_JOB_QUERY` selects, have `jobQuery` supply it for versions below N with the
+   value the migration gives existing rows, so commands that open without migrating still read older schemas.
 
 `getSupportedSchemaVersion()` derives from `SQL_FILES.length`, so a database whose `vtb.ver` exceeds it
 is rejected as coming from a newer build.
@@ -152,6 +154,8 @@ Rules for the code:
   and `getSchemaFailureDetail()`.
 - Grant legacy-schema consent by installing a `setLegacySchemaUpgradeConfirmationSource(...)`; with
   none set, a pre-v4 schema falls back to the desktop dialog.
+- Open with `initializeWithoutMigrating` for a command that only reads. It leaves the schema as stored
+  (`getStoredSchemaVersion()` may be below `getSupportedSchemaVersion()`) and the write methods refuse.
 
 ### Rules Grammar (Rules.java / RuleDocument.java)
 

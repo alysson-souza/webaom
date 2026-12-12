@@ -79,7 +79,23 @@ public class Job {
     public int mylistId = 0;
     public int fileIdOverride = 0;
     public boolean isFresh = true;
+    /**
+     * The status the database held when {@link JobList#add(File)} loaded this job, or -1 for a job it didn't hold.
+     * A job stored without an AniDB file starts over instead of taking that status, so this is where a file AniDB
+     * last answered as unknown is still told apart.
+     */
+    public int storedStatus = -1;
+
     public long fileSize;
+    /**
+     * The file's modification time, in epoch milliseconds, when its hashes were taken; 0 when unknown, as for
+     * a job stored before the database kept it. Together with {@link #fileSize} it tells whether the stored
+     * hashes still describe the file on disk.
+     */
+    public long fileModifiedTime;
+    /** A completed hash waiting to be saved. Only this can replace another job's claim on the same path. */
+    public boolean hashVerified;
+
     public File currentFile;
     public File targetFile;
     public AniDBFile anidbFile;
@@ -355,13 +371,14 @@ public class Job {
             health = getHealth();
         }
         if ((newStatus & F_DB) == F_DB) { // only for main status
-            if (test && health == H_NORMAL) {
-                AppContext.jobs.updateQueues(this, getStatus(), newStatus & M_S); // TODO pause off fix
-            }
+            // Only a job in normal health sits in a work queue. Setting a main status also clears a pause
+            // or missing mark without test, so the job has to join its new queue here as well.
+            int queuedStatus = health == H_NORMAL ? getStatus() : -1;
             health = H_NORMAL;
             if (newStatus == FINISHED && !currentFile.exists()) {
                 health = H_MISSING;
             }
+            AppContext.jobs.updateQueues(this, queuedStatus, health == H_NORMAL ? newStatus & M_S : -1);
             AppContext.jobCounter.register(status & M_R, getHealth(), newStatus & M_R, health);
             status = newStatus | health;
 

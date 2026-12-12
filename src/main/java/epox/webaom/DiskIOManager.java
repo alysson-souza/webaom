@@ -314,14 +314,10 @@ public class DiskIOManager implements Runnable {
 
         private void hashFile() throws IOException {
             File file = job.getFile();
-            job.fileSize = file.length();
+            // Until the read finishes, any persisted job still describes its previous hashes.
+            long size = file.length();
+            long modifiedTime = file.lastModified();
             job.hashProgress = 0f;
-
-            if (job.fileSize < 1) {
-                JobManager.updateStatus(job, Job.FAILED);
-                job.setError("File size less than 1.");
-                return;
-            }
 
             if (!file.exists()) {
                 JobManager.updateStatus(job, Job.FAILED);
@@ -329,8 +325,14 @@ public class DiskIOManager implements Runnable {
                 return;
             }
 
+            if (size < 1) {
+                JobManager.updateStatus(job, Job.FAILED);
+                job.setError("File size less than 1.");
+                return;
+            }
+
             long fileBytesRead = 0;
-            int bytesRead;
+            int bytesRead = 0;
 
             try (InputStream inputStream = Files.newInputStream(file.toPath())) {
                 while (AppContext.gui.isDiskIoOk() && (bytesRead = inputStream.read(buffer)) != -1) {
@@ -341,28 +343,46 @@ public class DiskIOManager implements Runnable {
 
                     fileBytesRead += bytesRead;
                     totalBytesHashed.addAndGet(bytesRead);
-                    job.hashProgress = (float) fileBytesRead / job.fileSize;
+                    job.hashProgress = (float) fileBytesRead / size;
                 }
             }
 
-            // Check if hashing completed or was interrupted
-            if (job.hashProgress >= 0.9999f) {
-                completeHashing(file);
-            } else {
-                // Interrupted - reset progress and return to wait state
+            // Even a partial read can round to 100%. Only publish after EOF on an unchanged file.
+            if (bytesRead != -1) {
                 job.hashProgress = 0f;
                 JobManager.updateStatus(job, Job.HASHWAIT);
+            } else if (fileBytesRead != size || file.length() != size || file.lastModified() != modifiedTime) {
+                job.hashProgress = 0f;
+                job.setError("File changed during hashing. Rehash it when the file is stable.");
+                JobManager.updateStatus(job, Job.FAILED);
+            } else {
+                completeHashing(file, size, modifiedTime);
             }
         }
 
-        private void completeHashing(File file) {
+        private void completeHashing(File file, long size, long modifiedTime) {
             // Extract hash values from all algorithms
             for (ChecksumData data : checksums.values()) {
                 data.hexValue = data.algorithm.hexValue();
             }
 
-            // Store hash values in job
-            job.ed2kHash = checksums.get("ed2k").hexValue;
+            String ed2k = checksums.get("ed2k").hexValue;
+            if (job.ed2kHash != null && (!ed2k.equalsIgnoreCase(job.ed2kHash) || size != job.fileSize)) {
+                if (!job.incompl()) {
+                    synchronized (AppContext.cache) {
+                        AppContext.cache.treeRemove(job);
+                    }
+                }
+                job.anidbFile = null;
+                job.mylistId = 0;
+                job.fileIdOverride = 0;
+                job.avFileInfo = null;
+                job.targetFile = null;
+            }
+            job.fileSize = size;
+            job.fileModifiedTime = modifiedTime;
+            job.hashVerified = true;
+            job.ed2kHash = ed2k;
             job.md5Hash = checksums.containsKey("md5") ? checksums.get("md5").hexValue : null;
             job.sha1Hash = checksums.containsKey("sha1") ? checksums.get("sha1").hexValue : null;
             job.tthHash = checksums.containsKey("tth") ? checksums.get("tth").hexValue : null;
@@ -374,13 +394,13 @@ public class DiskIOManager implements Runnable {
             float elapsedSeconds = (endTime - startTime) / 1000f;
 
             // Build output strings
-            String ed2kLink = "ed2k://|file|" + file.getName() + "|" + file.length() + "|" + job.ed2kHash + "|";
+            String ed2kLink = "ed2k://|file|" + file.getName() + "|" + size + "|" + job.ed2kHash + "|";
             String otherHashes = checksums.values().stream()
                     .skip(1)
                     .map(data -> data.name + ": " + data.hexValue)
                     .collect(Collectors.joining("\n"));
-            String statsMessage = "Hashed " + HyperlinkBuilder.formatAsName(file) + " @ "
-                    + formatStats(file.length(), elapsedSeconds);
+            String statsMessage =
+                    "Hashed " + HyperlinkBuilder.formatAsName(file) + " @ " + formatStats(size, elapsedSeconds);
 
             // Update UI on EDT for thread safety
             SwingUtilities.invokeLater(() -> {
@@ -422,15 +442,18 @@ public class DiskIOManager implements Runnable {
 
         AVInfo avInfo = new AVInfo(file);
         long startTime = System.currentTimeMillis();
-        float parseProgress = avInfo.parse();
-        while (AppContext.gui.isDiskIoOk() && parseProgress >= 0) {
-            AppContext.gui.statusProgressBar.setValue((int) (10 * parseProgress));
-            parseProgress = avInfo.parse();
+        try {
+            float parseProgress = avInfo.parse();
+            while (AppContext.gui.isDiskIoOk() && parseProgress >= 0) {
+                AppContext.gui.statusProgressBar.setValue((int) (10 * parseProgress));
+                parseProgress = avInfo.parse();
+            }
+            if (parseProgress < 0) {
+                job.avFileInfo = avInfo.build();
+            }
+        } finally {
+            avInfo.close();
         }
-        if (parseProgress < 0) {
-            job.avFileInfo = avInfo.build();
-        }
-        avInfo.close();
         long endTime = System.currentTimeMillis();
         AppContext.gui.statusProgressBar.setValue(1000);
         AppContext.gui.println("Parsed " + HyperlinkBuilder.formatAsName(file) + " @ "
@@ -620,42 +643,19 @@ public class DiskIOManager implements Runnable {
     }
 
     private void copySiblingFiles(File sourceFile, File destinationFile) {
-        File sourceParent = sourceFile.getParentFile();
         File destParent = destinationFile.getParentFile();
-        String sourceFileName = sourceFile.getName();
-        int dotIndex = sourceFileName.lastIndexOf('.');
-        String sourceFileBaseName = dotIndex > 0 ? sourceFileName.substring(0, dotIndex) : sourceFileName;
-
-        File[] siblings = sourceParent.listFiles(f -> {
-            String name = f.getName();
-            return name.startsWith(sourceFileBaseName) && !name.equals(sourceFileName);
-        });
-
-        if (siblings == null || siblings.length == 0) {
-            return;
-        }
-
-        for (File sibling : siblings) {
-            String siblingName = sibling.getName();
-            int extIndex = siblingName.lastIndexOf('.');
-            String destName;
-            if (extIndex > 0) {
-                destName = destinationFile
-                                .getName()
-                                .substring(0, destinationFile.getName().lastIndexOf('.'))
-                        + siblingName.substring(extIndex);
-            } else {
-                destName = siblingName;
-            }
-            File destSibling = new File(destParent, destName);
+        for (File sibling : JobManager.siblingFiles(sourceFile)) {
+            File destSibling = new File(
+                    destParent, JobManager.siblingDestinationName(sibling.getName(), sourceFile, destinationFile));
             if (destSibling.exists()) {
                 continue;
             }
             try {
                 Files.copy(sibling.toPath(), destSibling.toPath());
-                AppContext.gui.println("Renamed sibling: " + sibling.getName());
+                AppContext.gui.println("Renamed sibling: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             } catch (IOException e) {
-                AppContext.gui.println("Failed to rename sibling file: " + sibling.getName());
+                AppContext.gui.println(
+                        "Failed to rename sibling file: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             }
         }
     }

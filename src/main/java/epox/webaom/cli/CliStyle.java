@@ -105,10 +105,6 @@ final class CliStyle {
         return ansi(DIM, value, true);
     }
 
-    String progress(String value) {
-        return ansi(CYAN, value, true);
-    }
-
     String error(String value) {
         return ansi(RED, value, true);
     }
@@ -135,7 +131,10 @@ final class CliStyle {
         if (status == CliFileResult.Status.RENAME_PLANNED
                 || status == CliFileResult.Status.MOVE_PLANNED
                 || status == CliFileResult.Status.UNCHANGED
-                || status == CliFileResult.Status.MYLIST_ABSENT) {
+                || status == CliFileResult.Status.SKIPPED
+                || status == CliFileResult.Status.OUTCOME_UNKNOWN
+                || status == CliFileResult.Status.MYLIST_ABSENT
+                || status == CliFileResult.Status.NOT_CACHED) {
             return warning(display);
         }
         return success(display);

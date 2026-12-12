@@ -23,6 +23,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.StringTokenizer;
 import java.util.regex.PatternSyntaxException;
 
@@ -87,13 +88,12 @@ public class Rules {
         try {
             return text.matches(pattern);
         } catch (PatternSyntaxException e) {
-            AppContext.dialog("Error", e.getMessage());
-            return false;
+            throw new IllegalArgumentException("Invalid regular expression: " + e.getDescription(), e);
         }
     }
 
     private static boolean containsIgnoreCase(String text, String searchTerm) {
-        return text.toLowerCase().contains(searchTerm.toLowerCase());
+        return text != null && text.toLowerCase(Locale.ROOT).contains(searchTerm.toLowerCase(Locale.ROOT));
     }
 
     private static String applyReplacements(String text, List<ReplacementRule> replacements) {
@@ -191,12 +191,29 @@ public class Rules {
     }
 
     /**
+     * Upper-cases a rule line one character at a time, for matching its keywords.
+     *
+     * <p>{@link String#toUpperCase()} can lengthen text ({@code ß} becomes {@code SS}) and depends on
+     * the default locale, so offsets found in its result would not fit the original line.
+     *
+     * @param ruleText a rule line or operation
+     * @return the upper-cased text, with every character at the same offset as in {@code ruleText}
+     */
+    public static String upperCaseKeepingOffsets(String ruleText) {
+        char[] characters = ruleText.toCharArray();
+        for (int index = 0; index < characters.length; index++) {
+            characters[index] = Character.toUpperCase(characters[index]);
+        }
+        return new String(characters);
+    }
+
+    /**
      * Finds the {@code " DO "} separator that ends a conditional rule's condition list.
      *
      * <p>Occurrences inside parentheses are ignored so that condition values and regular
      * expressions may themselves contain the word "do".
      *
-     * @param upperInput the rule line, already upper-cased
+     * @param upperInput the rule line, upper-cased by {@link #upperCaseKeepingOffsets}
      * @param fromIndex the offset at which the condition list starts
      * @return the index of the separator, or -1 when the line has no {@code DO}
      */
@@ -243,6 +260,34 @@ public class Rules {
         } catch (NumberFormatException exception) {
             throw new IllegalArgumentException("expected weight:maxLength", exception);
         }
+    }
+
+    /**
+     * Removes a trailing {@code // comment} from a rule operation.
+     *
+     * <p>A comment starts at a {@code //} outside quoted rule text that follows whitespace or a closing quote, so
+     * {@code FAIL // Skip Naruto files} reads as {@code FAIL} while a {@code //} inside a quoted or unquoted path is
+     * kept.
+     *
+     * @param operation the text after {@code DO}
+     * @return the operation without its comment and the whitespace before it, or unchanged when it has none
+     */
+    public static String stripTrailingComment(String operation) {
+        boolean quoted = false;
+        for (int index = 0; index < operation.length() - 1; index++) {
+            char character = operation.charAt(index);
+            if (character == '\'') {
+                quoted = !quoted;
+                continue;
+            }
+            if (!quoted && character == '/' && operation.charAt(index + 1) == '/' && index > 0) {
+                char previous = operation.charAt(index - 1);
+                if (Character.isWhitespace(previous) || previous == '\'') {
+                    return operation.substring(0, index).stripTrailing();
+                }
+            }
+        }
+        return operation;
     }
 
     static int findWeightClause(String input) {
@@ -327,7 +372,7 @@ public class Rules {
     }
 
     public void setMoveRules(String rules) {
-        moveRulesScript = rules;
+        moveRulesScript = replaceOldTags(rules);
     }
 
     public String getRenameRules() {
@@ -335,10 +380,13 @@ public class Rules {
     }
 
     public void setRenameRules(String rules) {
-        renameRulesScript = rules;
+        renameRulesScript = replaceOldTags(rules);
     }
 
-    private String replaceOldTags(String script) {
+    private static String replaceOldTags(String script) {
+        if (script == null) {
+            return null;
+        }
         script = script.replace("%year", "%yea");
         script = script.replace("%type", "%typ");
         script = script.replace("%qual", "%qua");
@@ -347,8 +395,8 @@ public class Rules {
     }
 
     public void loadFromOptions(Options options) {
-        renameRulesScript = replaceOldTags(options.getString(Options.STR_RENAME_RULES));
-        moveRulesScript = replaceOldTags(options.getString(Options.STR_MOVE_RULES));
+        setRenameRules(options.getString(Options.STR_RENAME_RULES));
+        setMoveRules(options.getString(Options.STR_MOVE_RULES));
         ReplacementRule.decode(illegalCharReplacements, options.getString(Options.STR_REPLACE_RULES));
     }
 
@@ -368,12 +416,17 @@ public class Rules {
 
         if (job.anidbFile.getAnime() != null) {
             tagValueMap = job.genMap();
-            String renameResult = processRulesScript(job, renameRulesScript);
-            String moveResult = processRulesScript(job, moveRulesScript);
-            tagValueMap = null;
+            String renameResult;
+            String moveResult;
+            try {
+                renameResult = processRulesScript(job, renameRulesScript, "rename");
+                moveResult = processRulesScript(job, moveRulesScript, "move");
+            } finally {
+                tagValueMap = null;
+            }
 
             if (moveResult != null) {
-                String movePath = finalizeFilename(job, moveResult);
+                String movePath = finalizeFilename(job, moveResult, true);
                 if (movePath.startsWith("." + File.separator)) {
                     path += movePath.substring(1);
                 } else {
@@ -381,7 +434,7 @@ public class Rules {
                 }
             }
             if (renameResult != null) {
-                name = finalizeFilename(job, renameResult) + "." + job.getExtension();
+                name = finalizeFilename(job, renameResult, false) + "." + job.getExtension();
             }
         } else {
             return null;
@@ -397,65 +450,68 @@ public class Rules {
         File f = new File(abs);
 
         if (AppContext.gui != null) {
-            AppContext.gui.println("% New file: " + f);
+            AppContext.gui.println("% New file: " + HyperlinkBuilder.formatAsName(f));
         }
         return f;
     }
 
-    private String processRulesScript(Job job, String script) {
-        try {
-            List<Section> sections = buildSections(script, job);
-            if (sections.isEmpty()) {
-                return null;
-            }
-            StringBuilder result = new StringBuilder();
-            while (!sections.isEmpty()) {
-                result.append(sections.removeFirst());
-            }
-            return result.toString();
-        } catch (Exception e) {
-            e.printStackTrace();
+    private String processRulesScript(Job job, String script, String kind) {
+        if (script == null || script.isBlank()) {
+            return null;
         }
-        return null;
+        List<Section> sections = buildSections(script, job, kind);
+        if (sections.isEmpty()) {
+            return null;
+        }
+        StringBuilder result = new StringBuilder();
+        sections.forEach(result::append);
+        return result.toString();
     }
 
-    private List<Section> buildSections(String script, Job job) throws Exception {
-        StringTokenizer tokenizer = new StringTokenizer(script, "\r\n");
-        String token;
-        String upperToken;
+    private List<Section> buildSections(String script, Job job, String kind) {
         List<Section> sections = new ArrayList<>();
-        int doIndex;
         boolean previousConditionPassed = true;
-        while (tokenizer.hasMoreTokens()) {
-            token = tokenizer.nextToken();
-            upperToken = token.toUpperCase();
-            if (upperToken.startsWith("#")) {
-                continue;
-            }
-            if (upperToken.startsWith("DO ") && handleOperation(sections, token.substring(3))) {
-                break;
-            } else if (upperToken.startsWith("IF ")
-                    && (previousConditionPassed = evaluateConditions(
-                            token.substring(3, (doIndex = indexOfConditionSeparator(upperToken, 3))), job))
-                    && handleOperation(sections, token.substring(doIndex + 4))) {
-                break;
-            } else if (upperToken.startsWith("ELSE IF ")
-                    && !previousConditionPassed
-                    && (previousConditionPassed = evaluateConditions(
-                            token.substring(8, (doIndex = indexOfConditionSeparator(upperToken, 8))), job))
-                    && handleOperation(sections, token.substring(doIndex + 4))) {
-                break;
-            } else if (upperToken.startsWith("ELSE DO ")
-                    && !previousConditionPassed
-                    && handleOperation(sections, token.substring(8))) {
-                break;
+        String[] lines = script.split("\\R");
+        for (int index = 0; index < lines.length; index++) {
+            String token = lines[index].trim();
+            String upperToken = upperCaseKeepingOffsets(token);
+            try {
+                String operation;
+                if (upperToken.startsWith("DO ")) {
+                    operation = token.substring(3);
+                } else if (upperToken.startsWith("IF ")
+                        || upperToken.startsWith("ELSE IF ") && !previousConditionPassed) {
+                    int start = upperToken.startsWith("IF ") ? 3 : 8;
+                    int separator = indexOfConditionSeparator(upperToken, start);
+                    if (separator < 0) {
+                        throw new IllegalArgumentException("Conditional rule is missing DO.");
+                    }
+                    previousConditionPassed = evaluateConditions(token.substring(start, separator), job);
+                    if (!previousConditionPassed) {
+                        continue;
+                    }
+                    operation = token.substring(separator + 4);
+                } else if (upperToken.startsWith("ELSE DO ") && !previousConditionPassed) {
+                    operation = token.substring(8);
+                } else {
+                    continue;
+                }
+                if (handleOperation(sections, operation)) {
+                    break;
+                }
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException(
+                        "Invalid " + kind + " rule on line " + (index + 1) + " for " + job.currentFile.getName() + ": "
+                                + exception.getMessage(),
+                        exception);
             }
         }
         return sections;
     }
 
-    private boolean handleOperation(List<Section> sections, String operation) throws Exception {
-        String upperOp = operation.toUpperCase();
+    private boolean handleOperation(List<Section> sections, String operation) {
+        operation = stripTrailingComment(operation.trim());
+        String upperOp = upperCaseKeepingOffsets(operation);
         if (upperOp.startsWith("ADD ")) {
             sections.add(new Section(operation.substring(4)));
             return false;
@@ -491,7 +547,7 @@ public class Rules {
                             StringUtilities.i(upperOp.substring(7).trim());
                 }
             } catch (NumberFormatException e) {
-                AppContext.dialog("NumberFormatException", "Parsing '" + operation + "' failed.");
+                throw new IllegalArgumentException("Invalid ASSUME value in " + operation, e);
             }
             return false;
         }
@@ -499,14 +555,15 @@ public class Rules {
             int closeIndex = upperOp.indexOf('>');
             int commaIndex = upperOp.indexOf(',');
             if (closeIndex > 0 && commaIndex > 0 && commaIndex < closeIndex) {
-                sections.add(new Section(upperOp.substring(0, closeIndex + 1)));
+                // Only the keyword is case-insensitive; the text being truncated keeps its case.
+                sections.add(new Section(TRUNC + operation.substring(TRUNC.length(), closeIndex + 1)));
             } else {
-                printError("Invalid rule element: " + operation);
+                throw new IllegalArgumentException("Invalid rule element: " + operation);
             }
             return false;
         }
         sections.clear();
-        throw new Exception("Error after DO: Expected SET/ADD/FAIL/FINISH/TRUNCATE<int,str>: " + operation);
+        throw new IllegalArgumentException("Unsupported operation after DO: " + operation);
     }
 
     private boolean evaluateConditions(String conditionString, Job job) {
@@ -514,17 +571,13 @@ public class Rules {
         if (tokenizer.countTokens() < 1) {
             return false;
         }
-        boolean allConditionsPass = true;
-        while (tokenizer.hasMoreTokens() && allConditionsPass) {
-            try {
-                allConditionsPass &=
-                        evaluateConditionGroup(tokenizer.nextToken().trim(), job);
-            } catch (Exception e) {
-                e.printStackTrace();
+        while (tokenizer.hasMoreTokens()) {
+            String group = tokenizer.nextToken().trim();
+            if (!group.isEmpty() && !evaluateConditionGroup(group, job)) {
                 return false;
             }
         }
-        return allConditionsPass;
+        return true;
     }
 
     private int findClosingParenthesis(String text, int startPosition) {
@@ -544,27 +597,26 @@ public class Rules {
         return -1;
     }
 
-    private boolean evaluateConditionGroup(String conditionExpr, Job job) throws Exception {
+    private boolean evaluateConditionGroup(String conditionExpr, Job job) {
         char conditionType = Character.toUpperCase(conditionExpr.charAt(0));
         int openParenIndex = conditionExpr.indexOf('(') + 1;
         int closeParenIndex = findClosingParenthesis(conditionExpr, openParenIndex);
         if (openParenIndex < 1 || closeParenIndex < 0) {
-            throw new Exception("Missing ( or ): " + conditionExpr);
+            throw new IllegalArgumentException("Missing ( or ): " + conditionExpr);
         }
 
         StringTokenizer tokenizer = new StringTokenizer(conditionExpr.substring(openParenIndex, closeParenIndex), ",");
         while (tokenizer.hasMoreTokens()) {
-            try {
-                String testValue = tokenizer.nextToken().trim();
-                boolean negated = testValue.startsWith("!");
-                if (negated) {
-                    testValue = testValue.substring(1);
-                }
-                if (negated ^ evaluateSingleCondition(conditionType, testValue, job)) {
-                    return true;
-                }
-            } catch (Exception ex) {
-                ex.printStackTrace();
+            String testValue = tokenizer.nextToken().trim();
+            if (testValue.isEmpty()) {
+                continue;
+            }
+            boolean negated = testValue.startsWith("!");
+            if (negated) {
+                testValue = testValue.substring(1);
+            }
+            if (negated ^ evaluateSingleCondition(conditionType, testValue, job)) {
+                return true;
             }
         }
         return false;
@@ -582,17 +634,18 @@ public class Rules {
                 }
             }
             case 'E': // Episode
-                return matchesPattern(job.anidbFile.getEpisode().num, testValue)
-                        || matchesPattern(job.anidbFile.getEpisode().eng, testValue);
+                return job.anidbFile.getEpisode() != null
+                        && (matchesPattern(job.anidbFile.getEpisode().num, testValue)
+                                || matchesPattern(job.anidbFile.getEpisode().eng, testValue));
             case 'C': // Codec
-                return job.anidbFile.getVideoCodec().equalsIgnoreCase(testValue)
+                return testValue.equalsIgnoreCase(job.anidbFile.getVideoCodec())
                         || containsIgnoreCase(job.anidbFile.getAudioCodec(), testValue);
             case 'Q': // Quality
-                return job.anidbFile.getQuality().equalsIgnoreCase(testValue);
+                return testValue.equalsIgnoreCase(job.anidbFile.getQuality());
             case 'R': // Rip source
-                return job.anidbFile.getRipSource().equalsIgnoreCase(testValue);
+                return testValue.equalsIgnoreCase(job.anidbFile.getRipSource());
             case 'T': // Type
-                return job.anidbFile.getAnime().type.equalsIgnoreCase(testValue);
+                return testValue.equalsIgnoreCase(job.anidbFile.getAnime().type);
             case 'G': { // Group name or ID
                 if (job.anidbFile.getGroupId() == 0) {
                     return testValue.equalsIgnoreCase("unknown");
@@ -602,8 +655,9 @@ public class Rules {
                 } catch (NumberFormatException e) {
                     /* Expected when testValue is a group name */
                 }
-                return job.anidbFile.getGroup().name.equalsIgnoreCase(testValue)
-                        || job.anidbFile.getGroup().shortName.equalsIgnoreCase(testValue);
+                return job.anidbFile.getGroup() != null
+                        && (testValue.equalsIgnoreCase(job.anidbFile.getGroup().name)
+                                || testValue.equalsIgnoreCase(job.anidbFile.getGroup().shortName));
             }
             case 'Y': // Year
                 return job.anidbFile.inYear(testValue);
@@ -656,8 +710,16 @@ public class Rules {
         }
     }
 
-    private String finalizeFilename(Job job, String filename) {
-        filename = filename.replace(File.separatorChar, '\1').replace(':', '\2');
+    private String finalizeFilename(Job job, String filename, boolean allowDriveLetter) {
+        // Separators typed in the rule survive the replacements below, which only clean tag values. '/' separates
+        // directories on every platform; the only colon a path may keep is a drive letter's.
+        filename = filename.replace('/', '\1').replace(File.separatorChar, '\1');
+        if (allowDriveLetter
+                && filename.length() > 1
+                && Character.isLetter(filename.charAt(0))
+                && filename.charAt(1) == ':') {
+            filename = filename.charAt(0) + "\2" + filename.substring(2);
+        }
         filename = applyTruncation(job.convert(filename));
         filename = applyReplacements(filename, illegalCharReplacements);
         filename = filename.replace('\1', File.separatorChar).replace('\2', ':');

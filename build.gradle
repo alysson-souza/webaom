@@ -88,6 +88,12 @@ dependencies {
 tasks.withType(Test).configureEach {
 	// Keep test temp files in the build directory, so tests do not need a writable system temp directory.
 	systemProperty 'java.io.tmpdir', temporaryDir
+	// Keep the AniDB session lock out of the user's cache directory, where a running WebAOM may hold it.
+	systemProperty 'webaom.cache.dir', new File(temporaryDir, 'cache')
+	// Print each failure's message and cause: CI keeps no test report for the packaging jobs.
+	testLogging {
+		exceptionFormat = 'full'
+	}
 	// Load Mockito's instrumentation agent at startup; the JDK is phasing out attaching agents to a running JVM.
 	doFirst {
 		jvmArgs "-javaagent:${classpath.find { it.name.startsWith('byte-buddy-agent-') }}"

@@ -36,6 +36,7 @@ import epox.webaom.db.DatabaseManager;
 import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.SessionLockHolder;
 import epox.webaom.ui.MainPanel;
 import epox.webaom.ui.MylistOptionsPanel;
 import java.net.SocketTimeoutException;
@@ -154,6 +155,23 @@ class NetworkIOManagerTest {
     }
 
     @Test
+    void runReportsAnotherProcessUsingAniDBWithoutConnecting() throws Exception {
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(gui.createConnection()).thenReturn(connection);
+        Path lock = tempDirectory.resolve("cache/anidb.lock");
+
+        try (SessionLockHolder holder = SessionLockHolder.hold(lock, "command line, pid 4122")) {
+            new NetworkIOManager(milliseconds -> {}, lock).run();
+        }
+
+        String message = "Another WebAOM process is using AniDB (command line, pid 4122). Close it or try again later.";
+        verify(gui).showMessage(message);
+        verify(connection, never()).connect();
+        verify(gui).setNetworkIoOptionsEnabled(true);
+        verify(gui).setNetworkIoEnabled(false);
+    }
+
+    @Test
     void runDisconnectsAfterAConnectedClientDeclinesLogin() throws Exception {
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(gui.createConnection()).thenReturn(connection);
@@ -188,6 +206,21 @@ class NetworkIOManagerTest {
     }
 
     @Test
+    void serverErrorAtLoginLeavesDesktopWorkAndRetriesAvailable() throws Exception {
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(connection.login())
+                .thenThrow(new AniDBException(AniDBException.ANIDB_SERVER_ERROR, "600 INTERNAL SERVER ERROR"));
+
+        connectedManager(connection).run();
+
+        verify(gui).showMessage(org.mockito.ArgumentMatchers.contains("Try logging in again later"));
+        verify(gui, never()).kill();
+        verify(gui, never()).handleFatalError(true);
+        verify(gui).setNetworkIoEnabled(false);
+        verify(connection).disconnect();
+    }
+
+    @Test
     void encryptionFailureDoesNotTriggerTheFatalErrorPath() throws Exception {
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(gui.createConnection()).thenReturn(connection);
@@ -200,6 +233,23 @@ class NetworkIOManagerTest {
 
         verify(gui).status1("bad key");
         verify(gui).showMessage(" bad key");
+        verify(gui, never()).kill();
+        verify(gui, never()).handleFatalError(true);
+        verify(connection).disconnect();
+    }
+
+    @Test
+    void apiKeyMismatchDoesNotTriggerTheFatalErrorPath() throws Exception {
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(gui.createConnection()).thenReturn(connection);
+        when(connection.connect()).thenReturn(true);
+        when(connection.login()).thenThrow(new AniDBException(AniDBException.API_KEY_MISMATCH, "key differs"));
+        NetworkIOManager manager = spy(new NetworkIOManager());
+        doReturn(true).when(manager).ping(connection);
+
+        manager.run();
+
+        verify(gui).showMessage(" key differs");
         verify(gui, never()).kill();
         verify(gui, never()).handleFatalError(true);
         verify(connection).disconnect();
@@ -294,14 +344,14 @@ class NetworkIOManagerTest {
     }
 
     @Test
-    void nullAniDBFailureUsesTheLegacyNullPointerMessage() throws Exception {
+    void aniDBFailureWithoutAMessageShowsTheDefaultErrorText() throws Exception {
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenThrow(new AniDBException(AniDBException.CLIENT_USER, null));
 
         connectedManager(connection).run();
 
-        // TODO: Review whether a null protocol error should still be presented as a null pointer exception.
-        verify(gui).showMessage(" Null pointer exception.");
+        verify(gui).status1("Unknown Error.");
+        verify(gui).showMessage(" Unknown Error.");
         verify(gui).kill();
     }
 
@@ -421,7 +471,8 @@ class NetworkIOManagerTest {
         String[] response = {"response"};
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenReturn(true);
-        when(connection.retrieveFileData(1000, "ed2k", "identify.mkv")).thenReturn(response);
+        when(connection.lookupFile(1000, "ed2k", "identify.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(response, false, null));
         when(AppContext.cache.parseFile(response, job)).thenAnswer(invocation -> {
             job.anidbFile = parsedFile;
             return parsedFile;
@@ -438,23 +489,63 @@ class NetworkIOManagerTest {
     }
 
     @Test
-    void identifyByOverrideMarksANullResponseUnknown() throws Exception {
+    void identifyByOverrideMarksNoSuchFileUnknown() throws Exception {
         Job job = createJob("override.mkv", Job.IDENTWAIT);
         job.fileIdOverride = 88;
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenReturn(true);
-        when(connection.retrieveFileData(88, "override.mkv")).thenReturn(null);
+        when(connection.lookupFile(88, "override.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(null, true, "No such file in AniDB: override.mkv"));
         when(AppContext.jobs.getJobNio()).thenReturn(job);
 
         connectedManager(connection).run();
 
         assertEquals(Job.UNKNOWN, job.getStatus());
-        verify(connection).retrieveFileData(88, "override.mkv");
+        verify(connection).lookupFile(88, "override.mkv");
         verify(AppContext.cache, never()).parseFile(any(String[].class), eq(job));
     }
 
     @Test
-    void identifyExistingFileLoadsGroupAndEpisodeButCurrentlySkipsAnime() throws Exception {
+    void aServerErrorFailsTheJobInsteadOfCallingTheFileUnknown() throws Exception {
+        Job job = createJob("server-error.mkv", Job.IDENTWAIT);
+        job.fileSize = 1000;
+        job.ed2kHash = "ed2k";
+        String failure = "Internal server error on server-error.mkv. (Illegal char in epname?)";
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(connection.login()).thenReturn(true);
+        when(connection.lookupFile(1000, "ed2k", "server-error.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(null, false, failure));
+        when(AppContext.jobs.getJobNio()).thenReturn(job);
+
+        connectedManager(connection).run();
+
+        assertEquals(Job.FAILED, job.getStatus());
+        assertEquals(failure, job.errorMessage);
+        assertNull(job.anidbFile);
+    }
+
+    @Test
+    void fileDataThatCannotBeReadFailsTheJobInsteadOfCallingTheFileUnknown() throws Exception {
+        Job job = createJob("unreadable.mkv", Job.IDENTWAIT);
+        job.fileSize = 1000;
+        job.ed2kHash = "ed2k";
+        String[] response = {"garbled"};
+        AniDBFileClient connection = mock(AniDBFileClient.class);
+        when(connection.login()).thenReturn(true);
+        when(connection.lookupFile(1000, "ed2k", "unreadable.mkv"))
+                .thenReturn(new AniDBFileClient.FileLookup(response, false, null));
+        when(AppContext.cache.parseFile(response, job)).thenThrow(new NumberFormatException("For input string: \"x\""));
+        when(AppContext.jobs.getJobNio()).thenReturn(job);
+
+        connectedManager(connection).run();
+
+        assertEquals(Job.FAILED, job.getStatus());
+        assertEquals("Could not read AniDB's file data for unreadable.mkv.", job.errorMessage);
+        assertNull(job.anidbFile);
+    }
+
+    @Test
+    void identifyExistingFileLoadsGroupEpisodeAndAnime() throws Exception {
         Job job = createJob("cached.mkv", Job.IDENTWAIT);
         AniDBFile file = identifiedFile(102);
         file.setGroupId(12);
@@ -465,6 +556,8 @@ class NetworkIOManagerTest {
         Episode episode = new Episode(23);
         when(AppContext.cache.get(12, DatabaseManager.INDEX_GROUP)).thenReturn(group);
         when(AppContext.cache.get(23, DatabaseManager.INDEX_EPISODE)).thenReturn(episode);
+        Anime anime = new Anime(34);
+        when(AppContext.cache.get(34, DatabaseManager.INDEX_ANIME)).thenReturn(anime);
         when(AppContext.jobs.getJobNio()).thenReturn(job);
         AniDBFileClient connection = mock(AniDBFileClient.class);
         when(connection.login()).thenReturn(true);
@@ -473,9 +566,7 @@ class NetworkIOManagerTest {
 
         assertSame(group, file.getGroup());
         assertSame(episode, file.getEpisode());
-        // TODO: Review the repeated group-null check, which leaves anime unloaded after a group cache hit.
-        assertNull(file.getAnime());
-        verify(AppContext.cache, never()).get(34, DatabaseManager.INDEX_ANIME);
+        assertSame(anime, file.getAnime());
         assertEquals(Job.FINISHED, job.getStatus());
     }
 
@@ -525,7 +616,7 @@ class NetworkIOManagerTest {
     }
 
     @Test
-    void zeroMylistResponseStillAdvancesTheJobToFinished() throws Exception {
+    void aFailedMylistAddFailsTheJobSoItIsNeitherMovedNorFinished() throws Exception {
         Job job = createJob("add-zero.mkv", Job.ADDWAIT);
         job.anidbFile = identifiedFile(105);
         Mylist mylist = new Mylist();
@@ -540,9 +631,9 @@ class NetworkIOManagerTest {
 
         connectedManager(connection).run();
 
-        // TODO: Review whether a zero mylist ID should advance an add operation to a finished job.
         assertEquals(0, job.mylistId);
-        assertEquals(Job.FINISHED, job.getStatus());
+        assertEquals(Job.FAILED, job.getStatus());
+        assertEquals("Could not add to MyList. See the log for AniDB's answer.", job.errorMessage);
         verify(gui, never()).println("Added <span class=\"log-name\">add-zero.mkv</span> to mylist");
     }
 

@@ -17,13 +17,21 @@
 package epox.swing;
 
 import com.formdev.flatlaf.util.SystemInfo;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 
 /**
@@ -43,8 +51,16 @@ public final class OsAppearanceMonitor {
         UNKNOWN
     }
 
+    /** Reads command output; daemon threads, since a process the command started may hold the output open. */
+    private static final ExecutorService OUTPUT_READERS = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "OsAppearanceMonitor output");
+        t.setDaemon(true);
+        return t;
+    });
+
     private static ScheduledExecutorService executor;
     private static volatile Appearance lastKnown = Appearance.UNKNOWN;
+    private static volatile Supplier<Appearance> detector = OsAppearanceMonitor::getOsAppearance;
 
     private OsAppearanceMonitor() {
         // static only
@@ -62,9 +78,34 @@ public final class OsAppearanceMonitor {
         return Appearance.UNKNOWN;
     }
 
-    /** Convenience: returns true only when the OS is definitively in dark mode. */
-    public static boolean isOsDarkMode() {
-        return getOsAppearance() == Appearance.DARK;
+    /**
+     * Returns true when the OS was in dark mode when last checked, checking now only while no check has succeeded.
+     * Asking the OS runs commands that can take seconds, so the event thread asks here; once the monitor runs, it
+     * keeps the answer current.
+     */
+    public static boolean wasOsDarkWhenLastChecked() {
+        return lastSeen() == Appearance.DARK;
+    }
+
+    private static Appearance lastSeen() {
+        Appearance seen = lastKnown;
+        if (seen == Appearance.UNKNOWN) {
+            seen = detector.get();
+            if (seen != Appearance.UNKNOWN) {
+                lastKnown = seen;
+            }
+        }
+        return seen;
+    }
+
+    static void useDetectorForTesting(Supplier<Appearance> testDetector) {
+        detector = testDetector;
+        lastKnown = Appearance.UNKNOWN;
+    }
+
+    static void resetForTesting() {
+        detector = OsAppearanceMonitor::getOsAppearance;
+        lastKnown = Appearance.UNKNOWN;
     }
 
     /**
@@ -74,7 +115,7 @@ public final class OsAppearanceMonitor {
      */
     public static synchronized void start(Consumer<Boolean> onChanged) {
         stop();
-        lastKnown = getOsAppearance();
+        lastSeen();
         executor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "OsAppearanceMonitor");
             t.setDaemon(true);
@@ -83,7 +124,7 @@ public final class OsAppearanceMonitor {
         executor.scheduleAtFixedRate(
                 () -> {
                     try {
-                        Appearance current = getOsAppearance();
+                        Appearance current = detector.get();
                         if (current != Appearance.UNKNOWN && current != lastKnown) {
                             lastKnown = current;
                             boolean dark = current == Appearance.DARK;
@@ -105,11 +146,65 @@ public final class OsAppearanceMonitor {
         }
     }
 
-    // macOS: `defaults read -g AppleInterfaceStyle` returns "Dark" in dark mode,
-    // exits with error (status != 0) in light mode.
+    private static final MacOsAppearance MAC_OS_APPEARANCE =
+            new MacOsAppearance(OsAppearanceMonitor::runCommand, System::currentTimeMillis);
+
     static Appearance detectMacOs() {
-        String output = runCommand("defaults", "read", "-g", "AppleInterfaceStyle");
-        return parseMacOsOutput(output);
+        return MAC_OS_APPEARANCE.detect();
+    }
+
+    /**
+     * Reads the macOS appearance. {@code defaults read -g AppleInterfaceStyle} prints "Dark" in Dark mode and fails
+     * in Light mode, but with Appearance set to Auto the key stays absent even while the system is dark, so then
+     * AppKit is asked for the appearance in effect. That starts a process, so it is asked at most every
+     * {@link #APP_KIT_RECHECK_MILLIS}; Auto switches at sunrise and sunset, so a short delay goes unnoticed.
+     */
+    static final class MacOsAppearance {
+        static final long APP_KIT_RECHECK_MILLIS = 30_000;
+        private static final String EFFECTIVE_APPEARANCE_SCRIPT =
+                "ObjC.import(\"AppKit\"); $.NSApplication.sharedApplication.effectiveAppearance.name.js";
+
+        private final Function<String[], String> run;
+        private final LongSupplier clock;
+        private Appearance appKitAppearance = Appearance.UNKNOWN;
+        private long appKitAskedAt;
+        private boolean appKitAsked;
+
+        MacOsAppearance(Function<String[], String> run, LongSupplier clock) {
+            this.run = run;
+            this.clock = clock;
+        }
+
+        synchronized Appearance detect() {
+            if (parseMacOsOutput(run.apply(new String[] {"defaults", "read", "-g", "AppleInterfaceStyle"}))
+                    == Appearance.DARK) {
+                // Auto is off, so an answer from AppKit is out of date once Auto is turned on again.
+                appKitAsked = false;
+                return Appearance.DARK;
+            }
+            String automatic =
+                    run.apply(new String[] {"defaults", "read", "-g", "AppleInterfaceStyleSwitchesAutomatically"});
+            if (automatic == null || !automatic.trim().equals("1")) {
+                // The key is absent in Light mode, so defaults failing above means light, not unknown.
+                appKitAsked = false;
+                return Appearance.LIGHT;
+            }
+            long now = clock.getAsLong();
+            if (!appKitAsked || now - appKitAskedAt >= APP_KIT_RECHECK_MILLIS) {
+                appKitAppearance = parseEffectiveAppearance(
+                        run.apply(new String[] {"osascript", "-l", "JavaScript", "-e", EFFECTIVE_APPEARANCE_SCRIPT}));
+                appKitAskedAt = now;
+                appKitAsked = true;
+            }
+            return appKitAppearance;
+        }
+
+        private static Appearance parseEffectiveAppearance(String output) {
+            if (output == null) {
+                return Appearance.UNKNOWN;
+            }
+            return output.trim().contains("Dark") ? Appearance.DARK : Appearance.LIGHT;
+        }
     }
 
     // Windows: `reg query` for AppsUseLightTheme; value 0x0 means dark mode.
@@ -160,30 +255,48 @@ public final class OsAppearanceMonitor {
         return output.contains("0x0") ? Appearance.DARK : Appearance.LIGHT;
     }
 
-    /** Runs a command with a timeout. Returns null on any failure. */
+    /**
+     * Runs a command and returns its output, or null when it fails, exits with an error, or hasn't exited with its
+     * output complete within {@link #COMMAND_TIMEOUT_SECONDS}.
+     */
     static String runCommand(String... command) {
+        Process process = null;
         try {
-            Process process =
-                    new ProcessBuilder(command).redirectErrorStream(true).start();
-            try (BufferedReader reader =
-                    new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line).append('\n');
-                }
-                boolean finished = process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-                if (!finished) {
-                    process.destroyForcibly();
-                    return null;
-                }
-                if (process.exitValue() != 0) {
-                    return null;
-                }
-                return sb.toString();
-            }
+            process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            process.getOutputStream().close();
+            return readCommandOutput(process);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
         } catch (Exception e) {
             return null;
+        } finally {
+            if (process != null) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    /** Process exit and end of output share one deadline. A child may still hold the pipe open after exit. */
+    static String readCommandOutput(Process process) throws InterruptedException, ExecutionException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(COMMAND_TIMEOUT_SECONDS);
+        InputStream output = process.getInputStream();
+        CompletableFuture<String> text = CompletableFuture.supplyAsync(() -> readAll(output), OUTPUT_READERS);
+        if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            return null;
+        }
+        try {
+            return text.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException timeout) {
+            return null;
+        }
+    }
+
+    private static String readAll(InputStream output) {
+        try (output) {
+            return new String(output.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 }

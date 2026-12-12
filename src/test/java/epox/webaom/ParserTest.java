@@ -222,7 +222,7 @@ class ParserTest {
     }
 
     @Test
-    void explicitImportSupportsLegacyJobsAndRejectsUnknownFormats() throws Exception {
+    void explicitImportSupportsLegacyJobsAndRejectsUnknownOrEmptyFormats() throws Exception {
         Anime anime = anime();
         Episode episode = episode();
         AniDBFile file = aniDbFile(anime, episode);
@@ -253,8 +253,8 @@ class ParserTest {
         assertEquals("format not supported", error.getMessage());
 
         File empty = Files.createFile(tempDir.resolve("empty-export.txt")).toFile();
-        // TODO: Review whether an empty import should report an unsupported format instead of leaking an NPE.
-        assertThrows(NullPointerException.class, () -> Parser.importDatabaseFrom(empty));
+        Exception emptyError = assertThrows(Exception.class, () -> Parser.importDatabaseFrom(empty));
+        assertEquals("format not supported", emptyError.getMessage());
     }
 
     private List<AniDBEntity> rootEntries() {

@@ -17,7 +17,10 @@
 package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
@@ -28,6 +31,22 @@ import org.junit.jupiter.api.io.TempDir;
 class FileHasherTest {
     @TempDir
     Path temporaryDirectory;
+
+    @Test
+    void anInterruptDuringHashingDoesNotProduceACompletedHash() throws Exception {
+        Path file = Files.write(temporaryDirectory.resolve("last.mkv"), new byte[8 * 1024 * 1024]);
+        try {
+            assertThrows(InterruptedIOException.class, () -> new FileHasher()
+                    .hash(file, EnumSet.of(FileHasher.Algorithm.ED2K), (bytes, total) -> {
+                        if (bytes > 0) {
+                            assertTrue(bytes < total);
+                            Thread.currentThread().interrupt();
+                        }
+                    }));
+        } finally {
+            Thread.interrupted();
+        }
+    }
 
     @Test
     void computesKnownEd2kAndOptionalHashesInOnePass() throws Exception {

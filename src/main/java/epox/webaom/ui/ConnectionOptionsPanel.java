@@ -18,6 +18,7 @@ package epox.webaom.ui;
 
 import epox.webaom.Options;
 import epox.webaom.net.AniDBConnection;
+import epox.webaom.net.AniDBConnectionSettings;
 import java.awt.Component;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
@@ -35,7 +36,11 @@ import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 
 public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
-    private static final int MIN_INTER_PACKET_DELAY = 3;
+    /** AniDB's long-term limit of one request every 4 seconds; see AniDBConnectionSettings. */
+    private static final int MIN_INTER_PACKET_DELAY = AniDBConnectionSettings.MIN_PACKET_DELAY_MILLIS / 1000;
+
+    private static final int MAX_INTER_PACKET_DELAY = AniDBConnectionSettings.MAX_PACKET_DELAY_SECONDS;
+
     private static final int MIN_PACKET_TIMEOUT = 10;
     private final JSlider timeoutSlider;
     private final JSlider delaySlider;
@@ -53,7 +58,7 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
         timeoutSlider.setPaintLabels(true);
         timeoutSlider.addChangeListener(this);
 
-        delaySlider = new JSlider(MIN_INTER_PACKET_DELAY, 10, 4);
+        delaySlider = new JSlider(MIN_INTER_PACKET_DELAY, MAX_INTER_PACKET_DELAY, 4);
         delaySlider.setMajorTickSpacing(1);
         delaySlider.setPaintLabels(true);
         delaySlider.setSnapToTicks(true);
@@ -139,6 +144,25 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
         return delaySlider.getValue() * 1000;
     }
 
+    /** The AniDB port typed, or the default port when the field is empty or holds no port. */
+    public int getRemotePort() {
+        return portOr(remotePortTextField, 1, AniDBConnection.DEFAULT_REMOTE_PORT);
+    }
+
+    /** The local port typed, where 0 lets the system pick one, or the default port when the field holds none. */
+    public int getLocalPort() {
+        return portOr(localPortTextField, 0, AniDBConnection.DEFAULT_LOCAL_PORT);
+    }
+
+    private static int portOr(JTextField field, int lowest, int fallback) {
+        try {
+            int port = Integer.parseInt(field.getText().trim());
+            return port >= lowest && port <= 65_535 ? port : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
     public boolean isNatKeepAliveEnabled() {
         return natKeepAliveCheckbox.isSelected();
     }
@@ -151,12 +175,14 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
         pingButton.setEnabled(enabled);
         timeoutSlider.setEnabled(enabled);
         delaySlider.setEnabled(enabled);
+        natKeepAliveCheckbox.setEnabled(enabled);
+        super.setEnabled(enabled);
     }
 
     public void saveOptions(Options options) {
         options.setString(Options.STR_HOST_URL, hostTextField.getText());
-        options.setInteger(Options.INT_REMOTE_PORT, Integer.parseInt(remotePortTextField.getText()));
-        options.setInteger(Options.INT_LOCAL_PORT, Integer.parseInt(localPortTextField.getText()));
+        options.setInteger(Options.INT_REMOTE_PORT, getRemotePort());
+        options.setInteger(Options.INT_LOCAL_PORT, getLocalPort());
         options.setInteger(Options.INT_TIMEOUT, timeoutSlider.getValue());
         options.setInteger(Options.INT_DATAGRAM_DELAY, delaySlider.getValue());
         options.setBoolean(Options.BOOL_NAT_KEEP_ALIVE, natKeepAliveCheckbox.isSelected());
@@ -178,8 +204,8 @@ public class ConnectionOptionsPanel extends JPanel implements ChangeListener {
         int delay = options.getInteger(Options.INT_DATAGRAM_DELAY);
         if (delay < MIN_INTER_PACKET_DELAY) {
             delay = MIN_INTER_PACKET_DELAY;
-        } else if (delay > 10) {
-            delay = 10;
+        } else if (delay > MAX_INTER_PACKET_DELAY) {
+            delay = MAX_INTER_PACKET_DELAY;
         }
         delaySlider.setValue(delay);
 

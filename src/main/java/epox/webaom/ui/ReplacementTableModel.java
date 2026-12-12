@@ -18,6 +18,7 @@ package epox.webaom.ui;
 
 import epox.swing.layout.TableColumnSizing;
 import epox.util.ReplacementRule;
+import epox.webaom.AppContext;
 import java.awt.Component;
 import java.util.List;
 import javax.swing.JTable;
@@ -118,9 +119,17 @@ public class ReplacementTableModel extends AbstractTableModel {
     public void setValueAt(Object value, int rowIndex, int columnIndex) {
         ReplacementRule rowData;
         if (rowIndex == rowDataList.size()) {
-            rowData = new ReplacementRule("", "", false);
-            rowDataList.add(rowData);
-            fireTableRowsInserted(rowIndex, rowIndex);
+            // The placeholder becomes a rule only once it has a source; until then it just holds what was typed.
+            if (columnIndex == COLUMN_SOURCE) {
+                String source = (String) value;
+                if (!source.isEmpty()) {
+                    rowDataList.add(new ReplacementRule(source, emptyRowPlaceholder.getDestination(), false));
+                    emptyRowPlaceholder.setDestination("");
+                    fireTableRowsInserted(rowIndex, rowIndex);
+                }
+                return;
+            }
+            rowData = emptyRowPlaceholder;
         } else {
             rowData = rowDataList.get(rowIndex);
         }
@@ -138,7 +147,16 @@ public class ReplacementTableModel extends AbstractTableModel {
                     }
                     break;
                 case COLUMN_DESTINATION:
-                    rowData.setDestination(getValidatedDestination(value));
+                    String destination = (String) value;
+                    // An empty destination removes the source, so it never clashes.
+                    if (!destination.isEmpty() && isReplacedByARule(destination)) {
+                        AppContext.dialog(
+                                "Replacement not changed",
+                                "\"" + destination + "\" is itself replaced by a rule in this table,"
+                                        + " so it can't be used as a replacement.");
+                    } else {
+                        rowData.setDestination(destination);
+                    }
                     break;
                 default:
                     break;
@@ -147,18 +165,15 @@ public class ReplacementTableModel extends AbstractTableModel {
     }
 
     /**
-     * Validates the destination value, ensuring it doesn't duplicate an existing source.
+     * Tells whether {@code destination} is the source of a rule, which would replace it again.
      */
-    private String getValidatedDestination(Object destinationValue) {
-        String destination = (String) destinationValue;
-        ReplacementRule rowData;
+    private boolean isReplacedByARule(String destination) {
         for (ReplacementRule replacementRule : rowDataList) {
-            rowData = replacementRule;
-            if (rowData.getSource().equals(destination)) {
-                return "";
+            if (replacementRule.getSource().equals(destination)) {
+                return true;
             }
         }
-        return destination;
+        return false;
     }
 
     @Override

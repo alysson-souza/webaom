@@ -21,7 +21,9 @@ import epox.webaom.ui.actions.jobs.JobDeleteScope;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -357,19 +359,32 @@ public final class JobManager {
         }
         if (job.incompl()) {
             job.setError("Extensive fileinfo not available.");
-            AppContext.gui.println(job.currentFile + " cannot be renamed: Extensive fileinfo not available.");
+            AppContext.gui.println(HyperlinkBuilder.formatAsName(job.currentFile)
+                    + " cannot be renamed: Extensive fileinfo not available.");
             return false;
         }
-        return updatePath(job, AppContext.rules.apply(job));
+        File destination = ruleDestination(job);
+        return destination != null && updatePath(job, destination);
+    }
+
+    private static File ruleDestination(Job job) {
+        try {
+            return AppContext.rules.apply(job);
+        } catch (IllegalArgumentException exception) {
+            job.setError(exception.getMessage());
+            AppContext.gui.println(HyperlinkBuilder.formatAsError(exception.getMessage()));
+            return null;
+        }
     }
 
     public static boolean applyRulesForced(Job job) {
         if (job.incompl()) {
             job.setError("Extensive fileinfo not available.");
-            AppContext.gui.println(job.currentFile + " cannot be renamed: Extensive fileinfo not available.");
+            AppContext.gui.println(HyperlinkBuilder.formatAsName(job.currentFile)
+                    + " cannot be renamed: Extensive fileinfo not available.");
             return false;
         }
-        File dest = AppContext.rules.apply(job);
+        File dest = ruleDestination(job);
         if (dest == null) {
             return false;
         }
@@ -400,8 +415,8 @@ public final class JobManager {
                 AppContext.gui.println("Truncated filename to: " + HyperlinkBuilder.formatAsName(destinationFile));
             } else {
                 String displayName = destFilename.length() > 50 ? destFilename.substring(0, 50) + "..." : destFilename;
-                AppContext.gui.println(
-                        "Skipped rename due to long filename: " + displayName + " (" + currentBytes + " bytes)");
+                AppContext.gui.println("Skipped rename due to long filename: "
+                        + HyperlinkBuilder.formatAsName(displayName) + " (" + currentBytes + " bytes)");
                 return true;
             }
         }
@@ -439,7 +454,7 @@ public final class JobManager {
         File parentFolder = destinationFile.getParentFile();
         if (!parentFolder.exists() && !parentFolder.mkdirs()) {
             job.setError("Folder " + parentFolder + " cannot be created!");
-            AppContext.gui.println("Folder " + parentFolder + " cannot be created!");
+            AppContext.gui.println("Folder " + HyperlinkBuilder.formatAsName(parentFolder) + " cannot be created!");
             return false;
         }
         AppContext.jobs.addPath(destinationFile);
@@ -450,9 +465,10 @@ public final class JobManager {
         String cleanupMessage = "Cleanup after successful rename operation.";
         if (sourcePath.charAt(1) == ':' || destPath.charAt(1) == ':') { // windows (not network)
             if (sourcePath.charAt(0) == destPath.charAt(0)) {
+                File[] companions = siblingFiles(job.currentFile);
                 if (job.currentFile.renameTo(destinationFile)) {
-                    moveSiblingFiles(job.currentFile, destinationFile);
-                    AppContext.deleteFile(job.currentFile.getParentFile(), cleanupMessage);
+                    moveSiblingFiles(companions, job.currentFile, destinationFile);
+                    AppContext.deleteEmptyFolder(job.currentFile.getParentFile(), cleanupMessage);
                     JobManager.setJobFile(job, destinationFile);
                     AppContext.gui.println("Renamed " + sourceDisplayName + " to " + destDisplayName);
                     return true;
@@ -466,9 +482,10 @@ public final class JobManager {
             return true;
         }
         // TRY TO MOVE: *NIX
+        File[] companions = siblingFiles(job.currentFile);
         if (job.currentFile.renameTo(destinationFile)) { // linux can't rename over partitions
-            moveSiblingFiles(job.currentFile, destinationFile);
-            AppContext.deleteFile(job.currentFile.getParentFile(), cleanupMessage);
+            moveSiblingFiles(companions, job.currentFile, destinationFile);
+            AppContext.deleteEmptyFolder(job.currentFile.getParentFile(), cleanupMessage);
             JobManager.setJobFile(job, destinationFile);
             AppContext.gui.println("Renamed " + sourceDisplayName + " to " + destDisplayName);
             return true;
@@ -493,44 +510,87 @@ public final class JobManager {
         AppContext.dialog2(job.currentFile.getName(), job.convert(AppContext.fileSchemaTemplate));
     }
 
+    /** Moves the companions of {@code sourceFile}, a file not yet renamed, along with it. */
     public static void moveSiblingFiles(File sourceFile, File destinationFile) {
-        File sourceParent = sourceFile.getParentFile();
+        moveSiblingFiles(siblingFiles(sourceFile), sourceFile, destinationFile);
+    }
+
+    /**
+     * Moves {@code companions}, listed before {@code sourceFile} was renamed, along with it. Listed afterwards, a
+     * rename within the folder to a name that starts with the old one, such as Show.1080p.mkv for Show.mkv, would
+     * list the renamed file among them, and no comparison of names finds it reliably: file systems may list a name
+     * in another Unicode form or reach the folder through a symlink.
+     */
+    private static void moveSiblingFiles(File[] companions, File sourceFile, File destinationFile) {
         File destParent = destinationFile.getParentFile();
-        String sourceFileName = sourceFile.getName();
-        int dotIndex = sourceFileName.lastIndexOf('.');
-        String sourceFileBaseName = dotIndex > 0 ? sourceFileName.substring(0, dotIndex) : sourceFileName;
-
-        File[] siblings = sourceParent.listFiles(f -> {
-            String name = f.getName();
-            return name.startsWith(sourceFileBaseName) && !name.equals(sourceFileName);
-        });
-
-        if (siblings == null || siblings.length == 0) {
-            return;
-        }
-
-        for (File sibling : siblings) {
-            String siblingName = sibling.getName();
-            int extIndex = siblingName.lastIndexOf('.');
-            String destName;
-            if (extIndex > 0) {
-                destName = destinationFile
-                                .getName()
-                                .substring(0, destinationFile.getName().lastIndexOf('.'))
-                        + siblingName.substring(extIndex);
-            } else {
-                destName = siblingName;
-            }
-            File destSibling = new File(destParent, destName);
+        for (File sibling : companions) {
+            File destSibling =
+                    new File(destParent, siblingDestinationName(sibling.getName(), sourceFile, destinationFile));
             if (destSibling.exists()) {
                 continue;
             }
             if (!sibling.renameTo(destSibling)) {
-                AppContext.gui.println("Failed to rename sibling file: " + sibling.getName());
+                AppContext.gui.println(
+                        "Failed to rename sibling file: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             } else {
-                AppContext.gui.println("Renamed sibling: " + sibling.getName());
+                AppContext.gui.println("Renamed sibling: " + HyperlinkBuilder.formatAsName(sibling.getName()));
             }
         }
+    }
+
+    /**
+     * Lists the files that belong with a file being renamed or moved: those named after its base name followed by a
+     * dot, such as {@code episode.srt} and {@code episode.en.srt} for {@code episode.mkv}. Files of other episodes
+     * that only start with the same text, such as {@code episode 10.srt}, are not included. Another queued
+     * video such as {@code episode.5.mkv} keeps its own companions, including {@code episode.5.en.srt}.
+     */
+    static File[] siblingFiles(File sourceFile) {
+        String sourceFileName = sourceFile.getName();
+        String siblingPrefix = baseNameOf(sourceFileName) + ".";
+        File parent = sourceFile.getAbsoluteFile().getParentFile();
+        File[] siblings = parent.listFiles(f -> {
+            String name = f.getName();
+            return name.startsWith(siblingPrefix) && !name.equals(sourceFileName) && f.isFile();
+        });
+        if (siblings == null || siblings.length == 0) {
+            return new File[0];
+        }
+
+        Set<String> otherPrefixes = new LinkedHashSet<>();
+        for (Job job : AppContext.jobs.array()) {
+            File other = job.getFile();
+            if (other.getName().startsWith(siblingPrefix)
+                    && !other.getName().equals(sourceFileName)
+                    && sameDirectory(parent, other.getAbsoluteFile().getParentFile())) {
+                otherPrefixes.add(baseNameOf(other.getName()) + ".");
+            }
+        }
+        return Arrays.stream(siblings)
+                .filter(file -> otherPrefixes.stream().noneMatch(file.getName()::startsWith))
+                .toArray(File[]::new);
+    }
+
+    private static boolean sameDirectory(File parent, File otherParent) {
+        try {
+            return Files.isSameFile(parent.toPath(), otherParent.toPath());
+        } catch (IOException unavailable) {
+            // A saved job can refer to an unmounted share.
+            return false;
+        }
+    }
+
+    /**
+     * Names a sibling such as {@code episode.en.srt} after the renamed file, keeping everything that follows the
+     * source's base name.
+     */
+    static String siblingDestinationName(String siblingName, File sourceFile, File destinationFile) {
+        String suffix = siblingName.substring(baseNameOf(sourceFile.getName()).length());
+        return baseNameOf(destinationFile.getName()) + suffix;
+    }
+
+    private static String baseNameOf(String fileName) {
+        int dotIndex = fileName.lastIndexOf('.');
+        return dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName;
     }
 
     private static String getBaseName(File file) {

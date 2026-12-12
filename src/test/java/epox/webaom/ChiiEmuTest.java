@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -142,19 +143,17 @@ class ChiiEmuTest {
     }
 
     @Test
-    void workerMapsRandomAnimeModesAndCurrentlyFallsBackToTypeZero() throws Exception {
+    void workerMapsRandomAnimeModesAndRejectsAnUnknownModeWithoutSendingIt() throws Exception {
         String anime = "123|12|12|0|850|100|0|0|900|5|2024|TV|Romaji|Kanji|English";
         when(connection.send("RANDOMANIME", "type=1", true)).thenReturn(response("232 RANDOM ANIME\n" + anime));
-        when(connection.send("RANDOMANIME", "type=0", true)).thenReturn(response("232 RANDOM ANIME\n" + anime));
 
         assertTrue(runCommand("!randomanime watched").startsWith("RANDOM ANIME: Romaji"));
-        // TODO: Review whether an unknown random-anime mode should be rejected instead of being sent as type zero.
-        assertTrue(runCommand("!randomanime Watched").startsWith("RANDOM ANIME: Romaji"));
-        verify(connection).send("RANDOMANIME", "type=0", true);
+        assertEquals("Usage: !randomanime [watched|unwatched|all]", runCommand("!randomanime Watched"));
+        verify(connection, never()).send("RANDOMANIME", "type=0", true);
     }
 
     @Test
-    void watchedUpdatesBuildLegacyFileAnimeAndEd2kRequests() throws Exception {
+    void watchedUpdatesMarkFileAnimeAndEd2kTargetsAsViewed() throws Exception {
         AniDBConnection directConnection = mock(AniDBConnection.class);
         when(directConnection.send(eq("MYLISTADD"), anyString(), eq(true)))
                 .thenReturn(response("311 MYLIST ENTRY EDITED\n1"));
@@ -169,8 +168,7 @@ class ChiiEmuTest {
         assertEquals(
                 "WATCHED: 1 entries updated.",
                 emu.updateWatchedStatus("ed2k://|file|episode.mkv|100|0123456789abcdef|"));
-        // TODO: Review why ED2K-link watched updates send an empty viewed value instead of viewed=1.
-        verify(directConnection).send("MYLISTADD", "edit=1&viewed=&size=100&ed2k=0123456789abcdef", true);
+        verify(directConnection).send("MYLISTADD", "edit=1&viewed=1&size=100&ed2k=0123456789abcdef", true);
     }
 
     @Test
@@ -259,7 +257,7 @@ class ChiiEmuTest {
     }
 
     private static AniDBConnectionResponse response(String raw) throws Exception {
-        return new AniDBConnectionResponse(null, 0, raw);
+        return new AniDBConnectionResponse(null, raw);
     }
 
     private static final class QueueLog implements Log {

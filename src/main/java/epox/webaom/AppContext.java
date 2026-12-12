@@ -33,9 +33,14 @@ import java.awt.Component;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Properties;
 import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -45,6 +50,8 @@ import javax.swing.UIManager;
  * This is a legacy pattern from the original codebase.
  */
 public final class AppContext {
+    private static final Logger LOGGER = Logger.getLogger(AppContext.class.getName());
+
     public enum AppMode {
         NORMAL,
         INCOMPATIBLE_DATABASE
@@ -106,6 +113,35 @@ public final class AppContext {
 
     private AppContext() {
         // static only
+    }
+
+    /**
+     * Stores the login {@link #userPass} read from {@code options} with the legacy key again, with the key an OS
+     * update does not change. If another WebAOM changed the stored login after {@code options} was read, as a
+     * logout does, that change stands, and the login it left is the one used here. A save that fails changes
+     * nothing: the legacy key still reads the login until the next attempt.
+     */
+    public static void storeLegacyLoginAgain(Options options) {
+        if (!userPass.decodedWithLegacyKey()) {
+            return;
+        }
+        String read = options.getString(Options.STR_USERNAME);
+        options.setString(Options.STR_USERNAME, userPass.get(true));
+        Options.SaveResult result = options.saveToFileUncheckedUnlessConflicting();
+        if (result == Options.SaveResult.SAVED) {
+            return;
+        }
+        // Left changed, the login would go into the file with whatever this WebAOM saves next.
+        options.setString(Options.STR_USERNAME, read);
+        // Only the login is reloaded: the caller has already applied the other settings as it read them.
+        if (result == Options.SaveResult.CONFLICT && options.reloadString(Options.STR_USERNAME)) {
+            String current = options.getString(Options.STR_USERNAME);
+            if (current == null || current.isBlank()) {
+                userPass.clear();
+            } else {
+                userPass.set(current);
+            }
+        }
     }
 
     private static String loadVersion() {
@@ -218,18 +254,23 @@ public final class AppContext {
 
     public static boolean shutdown(boolean opx) {
         if (opx) {
-            Options o = new Options();
+            // A copy keeps what was read at startup, so the save writes only what changed in this session.
+            Options o = AppContext.opt.copy();
             gui.saveOptions(o);
             if (!AppContext.opt.equals(o)) {
                 if (o.getBoolean(Options.BOOL_AUTO_SAVE)) {
-                    o.saveToFile();
+                    if (!savedOrLeftUnsaved(o)) {
+                        return false;
+                    }
                 } else {
                     String dialogTitle = "The options has changed";
                     String dialogMessage = "Do you want to save them?";
                     int response = showYesNoCancelDialog(dialogTitle, dialogMessage);
                     switch (response) {
                         case 0:
-                            o.saveToFile();
+                            if (!savedOrLeftUnsaved(o)) {
+                                return false;
+                            }
                             break;
                         case -1:
                         case 2:
@@ -244,6 +285,24 @@ public final class AppContext {
         gui.reset();
         gui.shutdown();
         return true;
+    }
+
+    /**
+     * Saves the options before closing. Returns false, keeping the window open, when the user cancels at the
+     * first save's location prompt, or when the options can't be written and the user doesn't close without them.
+     */
+    private static boolean savedOrLeftUnsaved(Options options) {
+        return switch (options.saveToFileWithResult()) {
+            case SAVED -> true;
+            case CANCELLED -> false;
+            case CONFLICT, FAILED ->
+                confirm(
+                        "Options not saved",
+                        "The options could not be saved to\n" + options.getFilePath()
+                                + "\n\nClose without saving them?",
+                        "Close",
+                        "Cancel");
+        };
     }
 
     public static void setFont(String f) {
@@ -371,6 +430,10 @@ public final class AppContext {
      * @return one of FILENAME_TRUNCATE, FILENAME_SKIP, FILENAME_TRUNCATE_ALL, or FILENAME_SKIP_ALL
      */
     public static int showFilenameTooLongDialog(String filename, int currentBytes, int maxBytes) {
+        if (GraphicsEnvironment.isHeadless()) {
+            // Nobody can answer the dialog, so leave the file as it is.
+            return FILENAME_SKIP;
+        }
         String displayName = filename;
         if (displayName.length() > 60) {
             displayName = displayName.substring(0, 57) + "...";
@@ -418,26 +481,38 @@ public final class AppContext {
         return (s & m) == m;
     }
 
+    /**
+     * Reads a resource bundled with WebAOM as UTF-8 text.
+     *
+     * @return the resource's text, or null when this build does not contain it or it cannot be read
+     */
     public static String getFileString(String name) {
-        try {
-            InputStream is = WebAOM.class.getClassLoader().getResourceAsStream(name);
-            String str = "";
-            int bufferSize = 1024;
-            byte[] buffer = new byte[bufferSize];
-            int read;
-            while ((read = is.read(buffer, 0, bufferSize)) > 0) {
-                str += new String(buffer, 0, read);
+        try (InputStream is = WebAOM.class.getClassLoader().getResourceAsStream(name)) {
+            if (is == null) {
+                LOGGER.warning("Bundled resource not found: " + name);
+                return null;
             }
-            return str;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return e.getMessage();
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            LOGGER.log(Level.WARNING, "Could not read bundled resource " + name, e);
+            return null;
         }
     }
 
     public static void deleteFileAndFolder(File f, String s) {
         deleteFile(f, s);
-        deleteFile(f.getParentFile(), s);
+        deleteEmptyFolder(f.getParentFile(), s);
+    }
+
+    /**
+     * Deletes a folder left empty. A symlink to a folder is kept: deleting it would remove the link however many
+     * files the folder it points to holds.
+     */
+    public static void deleteEmptyFolder(File folder, String s) {
+        if (folder == null || Files.isSymbolicLink(folder.toPath()) || !folder.isDirectory()) {
+            return;
+        }
+        deleteFile(folder, s);
     }
 
     public static void deleteFile(File f, String s) {

@@ -20,6 +20,15 @@ package epox.webaom.net;
  * AniDB connection settings. Holds configuration for UDP API communication.
  */
 public class AniDBConnectionSettings {
+    /**
+     * The shortest gap between two requests. AniDB allows one request every 2 seconds in the short term and one
+     * every 4 seconds over an extended time it leaves undefined, so only the long-term rate is safe from the first
+     * request on.
+     */
+    public static final int MIN_PACKET_DELAY_MILLIS = 4000;
+
+    /** The longest gap between two requests the settings offer, in seconds: where the desktop app's slider ends. */
+    public static final int MAX_PACKET_DELAY_SECONDS = 10;
 
     /** AniDB API server hostname */
     public final String host;
@@ -54,7 +63,7 @@ public class AniDBConnectionSettings {
      * @param timeoutSeconds
      *            Connection timeout in seconds (will be converted to milliseconds)
      * @param packetDelay
-     *            Delay between packets in milliseconds
+     *            Delay between packets in milliseconds; raised to {@link #MIN_PACKET_DELAY_MILLIS} when shorter
      * @param maxTimeouts
      *            Maximum number of timeout retries
      * @param natEnabled
@@ -72,7 +81,7 @@ public class AniDBConnectionSettings {
         this.remotePort = remotePort;
         this.localPort = localPort;
         this.timeoutMillis = timeoutSeconds * 1000;
-        this.packetDelay = packetDelay;
+        this.packetDelay = Math.max(packetDelay, MIN_PACKET_DELAY_MILLIS);
         this.maxTimeouts = maxTimeouts;
         this.natEnabled = natEnabled;
     }

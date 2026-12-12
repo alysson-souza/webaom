@@ -26,6 +26,9 @@ import epox.swing.layout.TableColumnSizing;
 import epox.util.ReplacementRule;
 import java.awt.Component;
 import java.awt.Font;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import javax.swing.JTable;
@@ -169,32 +172,55 @@ class ReplacementTableModelTest {
     }
 
     @Test
-    void destinationMatchingAnySourceIsSilentlyCleared() {
+    void destinationMatchingAnySourceIsRejectedWithAnExplanationAndKeepsThePreviousOne() {
         ReplacementRule first = new ReplacementRule("alpha", "one", true);
         ReplacementRule second = new ReplacementRule("beta", "two", true);
         ReplacementTableModel model = new ReplacementTableModel(new ArrayList<>(List.of(first, second)), "From", "To");
 
-        model.setValueAt("beta", 0, ReplacementTableModel.COLUMN_DESTINATION);
+        ByteArrayOutputStream errors = new ByteArrayOutputStream();
+        PrintStream previousErr = System.err;
+        try {
+            System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+            model.setValueAt("beta", 0, ReplacementTableModel.COLUMN_DESTINATION);
+        } finally {
+            System.setErr(previousErr);
+        }
 
-        // TODO: Review whether silently clearing a destination is clear enough feedback for users.
-        assertEquals("", first.getDestination());
+        assertEquals("one", first.getDestination());
+        assertTrue(errors.toString(StandardCharsets.UTF_8).contains("\"beta\""));
 
         model.setValueAt("gamma", 0, ReplacementTableModel.COLUMN_DESTINATION);
         assertEquals("gamma", first.getDestination());
     }
 
     @Test
-    void editingPlaceholderSelectionCreatesAnEmptyBackingRule() {
+    void editingPlaceholderSelectionLeavesTheModelUnchanged() {
         List<ReplacementRule> rules = new ArrayList<>();
         ReplacementTableModel model = new ReplacementTableModel(rules, "From", "To");
 
         model.setValueAt(true, 0, ReplacementTableModel.COLUMN_SELECTED);
 
-        // TODO: Review why selecting the placeholder creates a disabled empty rule that remains in the model.
+        assertTrue(rules.isEmpty());
+        assertEquals(1, model.getRowCount());
+        assertEquals(false, model.getValueAt(0, ReplacementTableModel.COLUMN_SELECTED));
+    }
+
+    @Test
+    void placeholderDestinationTypedFirstBecomesTheNewRulesDestination() {
+        List<ReplacementRule> rules = new ArrayList<>();
+        ReplacementTableModel model = new ReplacementTableModel(rules, "From", "To");
+
+        model.setValueAt("-", 0, ReplacementTableModel.COLUMN_DESTINATION);
+
+        assertTrue(rules.isEmpty());
+        assertEquals("-", model.getValueAt(0, ReplacementTableModel.COLUMN_DESTINATION));
+
+        model.setValueAt(":", 0, ReplacementTableModel.COLUMN_SOURCE);
+
         assertEquals(1, rules.size());
-        assertTrue(rules.get(0).hasEmptySource());
-        assertFalse(rules.get(0).isEnabled());
-        assertEquals(2, model.getRowCount());
+        assertEquals(":", rules.get(0).getSource());
+        assertEquals("-", rules.get(0).getDestination());
+        assertEquals("", model.getValueAt(1, ReplacementTableModel.COLUMN_DESTINATION));
     }
 
     @Test

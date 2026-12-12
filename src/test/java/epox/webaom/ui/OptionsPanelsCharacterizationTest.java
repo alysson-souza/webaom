@@ -26,6 +26,7 @@ import epox.webaom.DiskIOManager;
 import epox.webaom.Options;
 import epox.webaom.data.Mylist;
 import epox.webaom.data.MylistStates;
+import epox.webaom.net.AniDBConnection;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.KeyEvent;
@@ -94,18 +95,18 @@ class OptionsPanelsCharacterizationTest {
     }
 
     @Test
-    void miscEnabledStateControlsHashInputsButLeavesPanelAndEd2kStateStable() {
+    void miscEnabledStateControlsPanelAndHashInputsButKeepsEd2kDisabled() {
         MiscOptionsPanel panel = new MiscOptionsPanel();
 
         panel.setEnabled(false);
 
-        // TODO: Review whether setEnabled should also update the panel's own enabled property.
-        assertTrue(panel.isEnabled());
+        assertFalse(panel.isEnabled());
         assertFalse(panel.hashDirectoriesField.isEnabled());
         assertFalse(panel.hashCheckBoxes[MiscOptionsPanel.HASH_CRC32].isEnabled());
         assertFalse(panel.hashCheckBoxes[MiscOptionsPanel.HASH_ED2K].isEnabled());
 
         panel.setEnabled(true);
+        assertTrue(panel.isEnabled());
         assertTrue(panel.hashDirectoriesField.isEnabled());
         assertTrue(panel.hashCheckBoxes[MiscOptionsPanel.HASH_CRC32].isEnabled());
         assertFalse(panel.hashCheckBoxes[MiscOptionsPanel.HASH_ED2K].isEnabled());
@@ -125,7 +126,7 @@ class OptionsPanelsCharacterizationTest {
         panel.loadOptions(low);
 
         assertEquals(10, panel.getTimeout());
-        assertEquals(3000, panel.getDelayMillis());
+        assertEquals(4000, panel.getDelayMillis());
         assertTrue(panel.isNatKeepAliveEnabled());
         assertEquals("localhost", panel.hostTextField.getText());
         assertEquals("9001", panel.remotePortTextField.getText());
@@ -151,6 +152,26 @@ class OptionsPanelsCharacterizationTest {
     }
 
     @Test
+    void connectionPortFieldsLeftEmptyOrHoldingNoPortUseTheDefaultPorts() {
+        ConnectionOptionsPanel panel = new ConnectionOptionsPanel();
+        panel.remotePortTextField.setText("");
+        panel.localPortTextField.setText("70000");
+
+        Options saved = options("connection-empty-ports");
+        panel.saveOptions(saved);
+
+        assertEquals(AniDBConnection.DEFAULT_REMOTE_PORT, saved.getInteger(Options.INT_REMOTE_PORT));
+        assertEquals(AniDBConnection.DEFAULT_LOCAL_PORT, saved.getInteger(Options.INT_LOCAL_PORT));
+        assertEquals(AniDBConnection.DEFAULT_REMOTE_PORT, panel.getRemotePort());
+        assertEquals(AniDBConnection.DEFAULT_LOCAL_PORT, panel.getLocalPort());
+
+        panel.remotePortTextField.setText("0");
+        panel.localPortTextField.setText("0");
+        assertEquals(AniDBConnection.DEFAULT_REMOTE_PORT, panel.getRemotePort());
+        assertEquals(0, panel.getLocalPort(), "local port 0 lets the system pick one");
+    }
+
+    @Test
     void connectionPortFieldsConsumeNonNumericTypedCharacters() {
         ConnectionOptionsPanel panel = new ConnectionOptionsPanel();
 
@@ -168,17 +189,21 @@ class OptionsPanelsCharacterizationTest {
     }
 
     @Test
-    void connectionEnabledStateLeavesKeepAliveControlEnabled() {
+    void connectionEnabledStateFreezesEverySettingIncludingKeepAlive() {
         ConnectionOptionsPanel panel = new ConnectionOptionsPanel();
         JCheckBox keepAlive = components(panel, JCheckBox.class).getFirst();
 
         panel.setEnabled(false);
 
+        assertFalse(panel.isEnabled());
         assertFalse(panel.hostTextField.isEnabled());
         assertFalse(panel.remotePortTextField.isEnabled());
         assertFalse(panel.localPortTextField.isEnabled());
         assertFalse(panel.pingButton.isEnabled());
-        // TODO: Review whether disabling connection settings should also disable Keep-Alive.
+        assertFalse(keepAlive.isEnabled());
+
+        panel.setEnabled(true);
+        assertTrue(panel.isEnabled());
         assertTrue(keepAlive.isEnabled());
 
         JSlider timeout = components(panel, JSlider.class).stream()

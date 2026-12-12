@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -80,11 +81,12 @@ class ExtensionFileFilterTest {
     }
 
     @Test
-    void leadingDotFilenameIsTreatedAsHavingAnExtension() throws Exception {
-        Path dotFile = Files.createFile(temporaryDirectory.resolve(".profile"));
+    void leadingDotFilenameHasNoExtension() {
+        // The filter reads only the name of a file that is not a directory, so the dotfile need not exist.
+        File dotFile = temporaryDirectory.resolve(".profile").toFile();
         ExtensionFileFilter filter = new ExtensionFileFilter("Profiles", "profile");
 
-        // TODO: Review whether a leading-dot filename should count as an extension for filtering.
-        assertTrue(filter.accept(dotFile.toFile()));
+        assertFalse(filter.accept(dotFile));
+        assertTrue(filter.accept(temporaryDirectory.resolve(".hidden.profile").toFile()));
     }
 }

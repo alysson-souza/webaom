@@ -23,11 +23,18 @@ import epox.webaom.db.DatabaseManager;
 import epox.webaom.net.AniDBConnection;
 import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.AniDBSessionLock;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class NetworkIOManager implements Runnable {
+    private static final Logger LOGGER = Logger.getLogger(NetworkIOManager.class.getName());
     private static final String THREAD_TERMINATED_MESSAGE = "NetIO thread terminated.";
 
     private final Sleeper sleeper;
+    private final Path sessionLockPath;
     private Job currentJob;
 
     public NetworkIOManager() {
@@ -35,14 +42,49 @@ public class NetworkIOManager implements Runnable {
     }
 
     NetworkIOManager(Sleeper sleeper) {
+        this(sleeper, AniDBSessionLock.defaultPath());
+    }
+
+    NetworkIOManager(Sleeper sleeper, Path sessionLockPath) {
         this.sleeper = sleeper;
+        this.sessionLockPath = sessionLockPath;
     }
 
     @Override
     public void run() {
         AppContext.gui.status1("Checking connection...");
+        // Held from before the first packet until after logout, so no other WebAOM process sends meanwhile.
+        try (AniDBSessionLock lock = acquireSessionLock()) {
+            if (lock != null) {
+                runSession(lock);
+            }
+        } finally {
+            AppContext.gui.networkIoThread = null;
+            AppContext.gui.setNetworkIoOptionsEnabled(true);
+            AppContext.gui.setNetworkIoEnabled(false);
+        }
+    }
+
+    /** Takes the per-user AniDB lock, or reports why not and returns null. */
+    private AniDBSessionLock acquireSessionLock() {
+        String failure;
+        try {
+            return AniDBSessionLock.acquire(sessionLockPath, AniDBSessionLock.describeThisProcess("desktop app"));
+        } catch (AniDBSessionLock.HeldElsewhereException exception) {
+            failure = exception.getMessage();
+        } catch (IOException exception) {
+            failure = "Could not take the AniDB lock " + sessionLockPath + ": " + exception.getMessage();
+        }
+        AppContext.gui.println(HyperlinkBuilder.formatAsError(failure));
+        AppContext.gui.status1(failure);
+        AppContext.gui.showMessage(failure);
+        return null;
+    }
+
+    private void runSession(AniDBSessionLock lock) {
         boolean timedOut = false;
         AniDBFileClient ac = AppContext.gui.createConnection();
+        ac.setRequestPacing(lock);
         if (ac.connect()) {
             if (ping(ac)) {
                 AppContext.conn = ac;
@@ -54,12 +96,17 @@ public class NetworkIOManager implements Runnable {
                     if (isExpectedShutdownException(e)) {
                         cleanCurrentJob("Interrupted during shutdown");
                     } else {
-                        e.printStackTrace();
+                        LOGGER.log(Level.FINE, "AniDB session ended", e);
                         String message = e.getMessage();
-                        timedOut = message != null && message.contains("TIME OUT");
+                        if (e.is(AniDBException.ANIDB_SERVER_ERROR)) {
+                            message = "AniDB reported a server error (" + message + "). Try logging in again later.";
+                        }
+                        timedOut = message.contains("TIME OUT");
                         AppContext.gui.status1(message);
-                        AppContext.gui.showMessage(" " + ((message == null) ? "Null pointer exception." : message));
-                        if (!e.is(AniDBException.ENCRYPTION)) {
+                        AppContext.gui.showMessage(" " + message);
+                        if (!e.is(AniDBException.ANIDB_SERVER_ERROR)
+                                && !e.is(AniDBException.ENCRYPTION)
+                                && !e.is(AniDBException.API_KEY_MISMATCH)) {
                             AppContext.gui.kill();
                             AppContext.gui.handleFatalError(true);
                         }
@@ -109,9 +156,6 @@ public class NetworkIOManager implements Runnable {
             AppContext.gui.println(HyperlinkBuilder.formatAsError(errorMsg));
             AppContext.gui.showMessage(errorMsg);
         }
-        AppContext.gui.setNetworkIoOptionsEnabled(true);
-        AppContext.gui.setNetworkIoEnabled(false);
-        AppContext.gui.networkIoThread = null;
     }
 
     private boolean isExpectedShutdownException(AniDBException exception) {
@@ -123,12 +167,7 @@ public class NetworkIOManager implements Runnable {
             return true;
         }
 
-        String message = exception.getMessage();
-        if (message == null) {
-            return false;
-        }
-
-        String lowercaseMessage = message.toLowerCase();
+        String lowercaseMessage = exception.getMessage().toLowerCase();
         return lowercaseMessage.contains("interrupted")
                 || lowercaseMessage.contains("socket closed")
                 || lowercaseMessage.contains("socket")
@@ -192,15 +231,23 @@ public class NetworkIOManager implements Runnable {
         JobManager.updateStatus(job, Job.IDENTIFYING);
         AppContext.gui.status1("Retrieving file data for " + job.getFile().getName());
         if (job.anidbFile == null) {
-            String[] fileData;
-            if (job.fileIdOverride > 0) {
-                fileData = AppContext.conn.retrieveFileData(
-                        job.fileIdOverride, job.getFile().getName());
-            } else {
-                fileData = AppContext.conn.retrieveFileData(
-                        job.fileSize, job.ed2kHash, job.getFile().getName());
+            String name = job.getFile().getName();
+            AniDBFileClient.FileLookup lookup = job.fileIdOverride > 0
+                    ? AppContext.conn.lookupFile(job.fileIdOverride, name)
+                    : AppContext.conn.lookupFile(job.fileSize, job.ed2kHash, name);
+            if (lookup.noSuchFile()) {
+                JobManager.updateStatus(job, Job.UNKNOWN);
+                return;
             }
-            if (fileData != null && AppContext.cache.parseFile(fileData, job) != null) {
+            // Anything short of AniDB saying it has no such file leaves the file retryable, not unknown.
+            String failure = lookup.error();
+            if (lookup.fields() != null) {
+                failure = "Could not read AniDB's file data for " + name + ".";
+                if (parsed(lookup.fields(), job)) {
+                    failure = null;
+                }
+            }
+            if (failure == null) {
                 job.mylistId = job.anidbFile.getMylistEntryId();
                 job.anidbFile.setJob(job);
                 String fileName = HyperlinkBuilder.formatAsName(job.anidbFile.getDefaultName());
@@ -210,7 +257,10 @@ public class NetworkIOManager implements Runnable {
                 AppContext.gui.println("Found " + fileName + " " + animeLink + " " + epLink + " " + fileLink);
                 JobManager.updateStatus(job, Job.IDENTIFIED);
             } else {
-                JobManager.updateStatus(job, Job.UNKNOWN);
+                job.anidbFile = null;
+                job.setError(failure);
+                AppContext.gui.println(HyperlinkBuilder.formatAsError(failure));
+                JobManager.updateStatus(job, Job.FAILED);
             }
         } else {
             if (job.anidbFile.getGroup() == null) {
@@ -221,7 +271,7 @@ public class NetworkIOManager implements Runnable {
                 job.anidbFile.setEpisode(
                         (Episode) AppContext.cache.get(job.anidbFile.getEpisodeId(), DatabaseManager.INDEX_EPISODE));
             }
-            if (job.anidbFile.getGroup() == null) {
+            if (job.anidbFile.getAnime() == null) {
                 job.anidbFile.setAnime(
                         (Anime) AppContext.cache.get(job.anidbFile.getAnimeId(), DatabaseManager.INDEX_ANIME));
             }
@@ -229,14 +279,27 @@ public class NetworkIOManager implements Runnable {
         }
     }
 
+    private static boolean parsed(String[] fields, Job job) {
+        try {
+            return AppContext.cache.parseFile(fields, job) != null;
+        } catch (RuntimeException exception) {
+            LOGGER.log(Level.WARNING, "Could not parse AniDB file data for " + job.getFile(), exception);
+            return false;
+        }
+    }
+
     private void mylistAdd(Job job) throws AniDBException {
         JobManager.updateStatus(job, Job.ADDING);
         AppContext.gui.status1("Adding " + job.getFile() + " to your list...");
         int listId = AppContext.conn.addFileToMylist(job, AppContext.gui.mylistOptionsPanel.getMylistData());
-        if (listId > 0) {
-            job.mylistId = listId;
-            AppContext.gui.println("Added " + HyperlinkBuilder.formatAsName(job.getFile()) + " to mylist");
+        if (listId <= 0) {
+            // Not moved or finished: the job stays failed, so the add can be retried.
+            job.setError("Could not add to MyList. See the log for AniDB's answer.");
+            JobManager.updateStatus(job, Job.FAILED);
+            return;
         }
+        job.mylistId = listId;
+        AppContext.gui.println("Added " + HyperlinkBuilder.formatAsName(job.getFile()) + " to mylist");
         JobManager.updateStatus(job, Job.ADDED);
     }
 

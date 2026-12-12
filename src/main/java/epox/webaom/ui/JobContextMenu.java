@@ -72,12 +72,10 @@ public class JobContextMenu extends JPopupMenu implements MouseListener, ActionL
         }
     }
 
+    /** Returns the menu label of a command, or null for a separator or an unknown command ID. */
     public static String commandText(int commandId) {
         JobActionCommand command = JobActionCommand.fromId(commandId);
-        if (command == null || command.label() == null) {
-            return "fook";
-        }
-        return command.label();
+        return command == null ? null : command.label();
     }
 
     public static boolean separator(int commandId) {

@@ -90,6 +90,16 @@ class JEditorPaneLogTest {
     }
 
     @Test
+    void println_showsMarkupInLoggedNamesAsText() throws Exception {
+        JEditorPaneLog logPane = new JEditorPaneLog();
+
+        logPane.println("Renamed " + epox.webaom.HyperlinkBuilder.formatAsName("<b>Show</b> & <i>Co</i>.mkv"));
+
+        String shown = logPane.getDocument().getText(0, logPane.getDocument().getLength());
+        assertTrue(shown.contains("Renamed <b>Show</b> & <i>Co</i>.mkv"), shown);
+    }
+
+    @Test
     void constructor_doesNotRegisterLegacyDeleteHeaderShortcut() {
         JEditorPaneLog logPane = new JEditorPaneLog();
 

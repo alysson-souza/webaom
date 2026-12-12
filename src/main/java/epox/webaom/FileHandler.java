@@ -110,7 +110,8 @@ public class FileHandler {
 
     protected String getExtension(File file) {
         int dotIndex = file.getName().lastIndexOf(".");
-        if (dotIndex < 0) {
+        // A leading dot marks a hidden file such as ".profile", not an extension.
+        if (dotIndex <= 0) {
             return null;
         }
         return file.getName().substring(dotIndex + 1).toLowerCase();

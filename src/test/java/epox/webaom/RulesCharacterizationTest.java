@@ -121,6 +121,13 @@ class RulesCharacterizationTest {
     }
 
     @Test
+    void missingLanguageMetadataDoesNotDisableTheFallbackRule() {
+        job.anidbFile.setSubLanguage(null);
+        rules.setRenameRules("IF S(english) DO SET 'subbed'\nELSE DO SET 'fallback'");
+        assertEquals("fallback.mkv", rules.apply(job).getName());
+    }
+
+    @Test
     void apply_handlesUnknownGroupElseIfAndElseBranches() {
         job.anidbFile.setGroupId(0);
         job.anidbFile.setGroup(null);
@@ -156,7 +163,7 @@ class RulesCharacterizationTest {
     }
 
     @Test
-    void apply_characterizesAssumeTruncationCommentsAndLegacyTags() {
+    void apply_translatesLegacyTagsAndKeepsTruncatedTextCase() {
         rules.setRenameRules("""
             ignored legacy line
             DO ASSUME 26
@@ -167,27 +174,65 @@ class RulesCharacterizationTest {
 
         File result = rules.apply(job);
 
-        // TODO: Review whether direct rule setters should translate legacy tags and preserve truncation case.
-        assertEquals("ABCDEFGH-2001r-TVe.mkv", result.getName());
+        assertEquals("abcdefgh-2001-TV.mkv", result.getName());
         assertEquals(26, AppContext.assumedEpisodeCount);
         assertEquals(4, AppContext.assumedSpecialCount);
     }
 
     @Test
-    void apply_sanitizesIllegalCharactersAndPreservesDirectorySeparators() {
+    void apply_truncatesTextWhoseUpperCaseIsLonger() {
+        rules.setRenameRules("DO TRUNCATE<40,Groß Straße> // comment");
+
+        assertEquals("Groß Straße.mkv", rules.apply(job).getName());
+    }
+
+    @Test
+    void apply_splitsAConditionWhoseUpperCaseIsLongerAtItsDo() {
+        rules.setRenameRules("IF A(!Straßeßßßßßß) DO SET 'matched'");
+
+        assertEquals("matched.mkv", rules.apply(job).getName());
+    }
+
+    @Test
+    void apply_ignoresTrailingCommentsAfterEveryOperation() {
+        rules.setRenameRules("""
+            DO ASSUME 26 // series length
+            DO ASSUME SPECIAL 4 // specials
+            DO SET 'kept' // don't touch this
+            DO ADD '-more' WEIGHT 1.5:200 // weighted
+            DO FINISH // stop here
+            DO ADD '-ignored'
+            """);
+
+        assertEquals("kept-more.mkv", rules.apply(job).getName());
+        assertEquals(26, AppContext.assumedEpisodeCount);
+        assertEquals(4, AppContext.assumedSpecialCount);
+
+        rules.setRenameRules("DO SET 'discarded'\nIF A(42) DO FAIL // skip this anime\nDO SET 'wrong'");
+        assertEquals(job.currentFile.getAbsolutePath(), rules.apply(job).getAbsolutePath());
+
+        rules.setRenameRules("IF A(999) DO FAIL // other anime\nELSE DO SET 'else' // fallback");
+        assertEquals("else.mkv", rules.apply(job).getName());
+    }
+
+    @Test
+    void apply_replacesIllegalCharactersIncludingColonsAndKeepsSlashesAsDirectorySeparators() {
         rules.setRenameRules("DO SET 'bad`name:?*'");
         rules.setMoveRules("DO SET './Season: 1'");
 
         File result = rules.apply(job);
 
-        // TODO: Review why the default illegal-character rules preserve colons in final filenames,
-        // and why forward-slash move rules lose their directory semantics on Windows.
-        assertEquals("bad'name:.mkv", result.getName());
-        if (File.separatorChar == '\\') {
-            assertEquals(".Season: 1", result.getParent());
-        } else {
-            assertEquals(tempDir.resolve("Anime Show/Season: 1").toFile(), result.getParentFile());
-        }
+        assertEquals("bad'name.mkv", result.getName());
+        assertEquals(tempDir.resolve("Anime Show").resolve("Season 1").toFile(), result.getParentFile());
+    }
+
+    @Test
+    void apply_keepsTheDriveLetterColonOfAnAbsoluteMovePath() {
+        rules.setMoveRules("DO SET 'D:/Anime/%ann'");
+
+        File result = rules.apply(job);
+
+        assertEquals("D:" + File.separator + "Anime" + File.separator + "Cowboy Bebop", result.getParent());
     }
 
     @Test
@@ -228,10 +273,10 @@ class RulesCharacterizationTest {
     }
 
     @Test
-    void conditionSeparator_usesLegacyFallbackForUnbalancedParenthesis() {
+    void conditionSeparator_splitsAnUnbalancedConditionAtTheFirstDo() {
         String condition = "IF A((Cowboy DO SET 'matched'".toUpperCase();
 
-        // TODO: Review whether malformed nested conditions should keep splitting at the first DO.
+        // Only this rule fails and `rules check` names the missing ')'; -1 would disable the whole script.
         assertEquals(12, Rules.indexOfConditionSeparator(condition, 3));
     }
 

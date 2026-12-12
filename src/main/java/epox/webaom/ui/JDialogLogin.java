@@ -65,7 +65,7 @@ public class JDialogLogin extends JDialog implements ActionListener {
         apiPassField = new JTextField(AppContext.userPass.apiKey, 20);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         DialogHelper.bindEscapeToClose(getRootPane(), this::dispose);
-        apiPassField.setToolTipText("Use blank if you don't care about encryption");
+        apiPassField.setToolTipText("The UDP API Key from your AniDB profile. Leave empty to log in unencrypted.");
         okButton = new JButton("OK");
         okButton.setToolTipText("<html>Login is required to access the <i>AniDB UDP Service</i> which"
                 + " enables<br>WebAOM to identify files and add them to your MyList.</html>");
@@ -103,7 +103,7 @@ public class JDialogLogin extends JDialog implements ActionListener {
 
         gridConstraints.gridwidth = GridBagConstraints.RELATIVE;
         gridConstraints.weightx = 0.2;
-        contentPanel.add(new JLabel("ApiPass (optional):"), gridConstraints);
+        contentPanel.add(new JLabel("API key (optional):"), gridConstraints);
 
         gridConstraints.gridwidth = GridBagConstraints.REMAINDER;
         gridConstraints.weightx = 0.8;

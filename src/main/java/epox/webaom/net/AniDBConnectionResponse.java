@@ -120,31 +120,39 @@ public class AniDBConnectionResponse {
     public static final int ENCODING_NOT_SUPPORTED = 510; // M
     public static final int BANNED = 555; // C
     public static final int INTERNAL_SERVER_ERROR = 600; // C
+    public static final int UNKNOWN_COMMAND = 598; // C
     public static final int SERVER_BUSY = 602;
     public int code = -1;
     public String message = null;
     public String data = null;
     public String tag;
-    //	UNKNOWN_COMMAND					=598, //C
 
     /*
      * SERVER SIDE FAILURE 6XX
      */
 
-    public AniDBConnectionResponse(String expectedTag, int tagLength, String rawResponse)
+    public AniDBConnectionResponse(String expectedTag, String rawResponse)
             throws AniDBException, TagMismatchException, SocketTimeoutException {
-        if (expectedTag != null && !rawResponse.isEmpty() && rawResponse.charAt(0) == 't') {
-            tag = rawResponse.substring(0, tagLength + 1);
-            if (!tag.equals(expectedTag)) {
+        if (expectedTag != null) {
+            if (rawResponse.startsWith(expectedTag + " ")) {
+                tag = expectedTag;
+                rawResponse = rawResponse.substring(expectedTag.length() + 1);
+            } else if (!canAnswerAnyCommandUntagged(rawResponse)) {
+                // Not the answer to this request: a late reply to an earlier one, or to an untagged command.
                 throw new TagMismatchException();
             }
-            rawResponse = rawResponse.substring(tagLength + 2);
         }
         try {
-            code = Integer.parseInt(rawResponse.substring(0, 3));
-        } catch (NumberFormatException e) {
+            parse(rawResponse);
+        } catch (IndexOutOfBoundsException | NumberFormatException e) {
+            // Too short or garbled to read, such as a datagram cut off in transit.
             throw new AniDBException(AniDBException.ANIDB_SERVER_ERROR, "Unexpected response");
         }
+        data = StringUtilities.htmldesc(data);
+    }
+
+    private void parse(String rawResponse) throws AniDBException, SocketTimeoutException {
+        code = Integer.parseInt(rawResponse.substring(0, 3));
 
         if ((code > 600 && code < 700) && code != 602) {
             throw new AniDBException(AniDBException.ANIDB_SERVER_ERROR, rawResponse);
@@ -158,7 +166,7 @@ public class AniDBConnectionResponse {
                 if (separatorIndex > 0) {
                     banReason = rawResponse.substring(separatorIndex + 1);
                 }
-                throw new AniDBException(AniDBException.CLIENT_USER, "Banned: " + banReason);
+                throw new AniDBException(AniDBException.USER_BANNED, "Banned: " + banReason);
             case LOGIN_ACCEPTED:
             case LOGIN_ACCEPTED_NEW_VER:
                 separatorIndex = rawResponse.indexOf("LOGIN ACCEPTED");
@@ -175,13 +183,11 @@ public class AniDBConnectionResponse {
             case SERVER_BUSY:
                 throw new SocketTimeoutException();
             case CLIENT_BANNED:
-                message = rawResponse.substring(4, 17);
-                // data = rawResponse.substring(18);
                 throw new AniDBException(AniDBException.CLIENT_BANNED);
             case CLIENT_VERSION_OUTDATED:
                 throw new AniDBException(AniDBException.CLIENT_OUTDATED);
             case ILLEGAL_INPUT_OR_ACCESS_DENIED:
-                throw new AniDBException(AniDBException.CLIENT_BUG, "Illegal Input or Access Denied");
+                throw new AniDBException(AniDBException.ILLEGAL_INPUT, "Illegal Input or Access Denied");
             default:
                 separatorIndex = rawResponse.indexOf('\n');
                 if (separatorIndex > 0) {
@@ -191,7 +197,25 @@ public class AniDBConnectionResponse {
                     message = rawResponse.substring(4);
                 }
         }
-        data = StringUtilities.htmldesc(data);
+    }
+
+    /**
+     * Whether an untagged reply is one of the errors AniDB may send to any command (505, 555, 598, 6xx), which it
+     * can send before it has read the request's tag.
+     */
+    private static boolean canAnswerAnyCommandUntagged(String rawResponse) {
+        if (rawResponse.length() < 3) {
+            return false;
+        }
+        try {
+            int replyCode = Integer.parseInt(rawResponse.substring(0, 3));
+            return replyCode == ILLEGAL_INPUT_OR_ACCESS_DENIED
+                    || replyCode == BANNED
+                    || replyCode == UNKNOWN_COMMAND
+                    || (replyCode >= 600 && replyCode < 700);
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     @Override

@@ -41,41 +41,72 @@ public class AniDBFileClient extends AniDBConnection {
         return escaped;
     }
 
-    public String[] retrieveFileData(long fileSize, String ed2kHash, String fileName) throws AniDBException {
+    /**
+     * Answer to a FILE lookup.
+     *
+     * @param fields the reply's data fields, or null when AniDB sent no file data
+     * @param noSuchFile whether AniDB definitively answered that it has no such file (reply 320)
+     * @param error why there are no fields, or null when there are
+     */
+    public record FileLookup(String[] fields, boolean noSuchFile, String error) {}
+
+    /** Looks a file up by size and ED2K hash, telling "no such file" apart from any other failure. */
+    public FileLookup lookupFile(long fileSize, String ed2kHash, String fileName) throws AniDBException {
         String query = "size=" + fileSize + "&ed2k=" + ed2kHash + FILE_AND_ANIME_CODES;
         String ed2kLink = "ed2k://|file|" + fileName + "|" + fileSize + "|" + ed2kHash + "|";
-        return retrieveFileData(send("FILE", query, true), ed2kLink);
+        return lookupFile(send("FILE", query, true), ed2kLink);
     }
 
-    public String[] retrieveFileData(int fileId, String fileName) throws AniDBException {
-        return retrieveFileData(send("FILE", "fid=" + fileId + FILE_AND_ANIME_CODES, true), fileName);
+    /** Looks a file up by its AniDB file id, telling "no such file" apart from any other failure. */
+    public FileLookup lookupFile(int fileId, String fileName) throws AniDBException {
+        return lookupFile(send("FILE", "fid=" + fileId + FILE_AND_ANIME_CODES, true), fileName);
     }
 
-    private String[] retrieveFileData(AniDBConnectionResponse response, String fileName) {
-        switch (response.code) {
-            case AniDBConnectionResponse.FILE:
-                return StringUtilities.split(response.data, '|');
-            case AniDBConnectionResponse.NO_SUCH_FILE:
-                error("No such file in AniDB: " + fileName);
-                break;
-            case AniDBConnectionResponse.INTERNAL_SERVER_ERROR:
-                error("Internal server error on " + fileName + ". (Illegal char in epname?)");
-                break;
-            default:
-                error("Unexpected response (" + response.code + "): " + response.message);
+    private FileLookup lookupFile(AniDBConnectionResponse response, String fileName) {
+        String failure;
+        if (response == null) {
+            failure = "AniDB sent no reply for " + fileName + ".";
+        } else {
+            switch (response.code) {
+                case AniDBConnectionResponse.FILE:
+                    return new FileLookup(StringUtilities.split(response.data, '|'), false, null);
+                case AniDBConnectionResponse.NO_SUCH_FILE:
+                    failure = "No such file in AniDB: " + fileName;
+                    error(failure);
+                    return new FileLookup(null, true, failure);
+                case AniDBConnectionResponse.INTERNAL_SERVER_ERROR:
+                    failure = "Internal server error on " + fileName + ". (Illegal char in epname?)";
+                    break;
+                default:
+                    failure = "Unexpected response (" + response.code + "): " + response.message;
+            }
         }
-        return null;
+        error(failure);
+        return new FileLookup(null, false, failure);
     }
 
     /**
      * Outcome of a MYLISTADD request.
      *
      * @param listEntryId the MyList entry id, or 0 when the request failed
-     * @param created whether a new entry was created
-     * @param edited whether an existing entry was updated with the supplied values
+     * @param result what happened to the entry
      */
-    public record MylistAddOutcome(int listEntryId, boolean created, boolean edited) {
-        static final MylistAddOutcome FAILED = new MylistAddOutcome(0, false, false);
+    public record MylistAddOutcome(int listEntryId, Result result) {
+        static final MylistAddOutcome FAILED = new MylistAddOutcome(0, Result.FAILED);
+
+        /** What a MYLISTADD request did to the file's entry. */
+        public enum Result {
+            /** A new entry was created. */
+            CREATED,
+            /** An existing entry had the requested fields changed. */
+            EDITED,
+            /** An existing entry was left as it was, because no field was requested. */
+            KEPT,
+            /** An entry exists, but AniDB refused to change the requested fields. */
+            EDIT_REJECTED,
+            /** The request failed; there is no entry id. */
+            FAILED
+        }
 
         public boolean succeeded() {
             return listEntryId > 0;
@@ -83,51 +114,57 @@ public class AniDBFileClient extends AniDBConnection {
     }
 
     /**
-     * Adds the file to MyList, leaving any existing entry untouched.
-     *
-     * <p>This is the behaviour the desktop job pipeline relies on: a bulk run must never rewrite the
-     * state of entries the user already curated. Use {@link #addOrEditMylistEntry} when the caller
-     * has explicitly asked for the supplied values to be applied.
+     * Fields to change on an existing MyList entry. A null field is left out of the request, so AniDB keeps
+     * the value it has.
      */
-    public int addFileToMylist(Job job, Mylist mylistEntry) throws AniDBException {
-        return addMylistEntry(job, mylistEntry, false).listEntryId();
+    public record MylistEdit(Integer state, Boolean viewed, String source, String storage, String other) {
+        public static MylistEdit none() {
+            return new MylistEdit(null, null, null, null, null);
+        }
+
+        public boolean isEmpty() {
+            return state == null && viewed == null && source == null && storage == null && other == null;
+        }
     }
 
     /**
-     * Adds the file to MyList, updating the existing entry when AniDB reports one already exists.
+     * Adds the file to MyList, leaving any existing entry untouched.
      *
-     * <p>AniDB answers a plain {@code edit=0} add for a known file with 310 and ignores the supplied
-     * values, so the requested state is re-sent as an edit rather than being silently dropped. Only
-     * call this when the values came from an explicit request; it overwrites whatever is on record.
+     * <p>This is the behaviour the desktop job pipeline relies on: a bulk run must never rewrite the
+     * state of entries the user already curated.
      */
-    public MylistAddOutcome addOrEditMylistEntry(Job job, Mylist mylistEntry) throws AniDBException {
-        return addMylistEntry(job, mylistEntry, true);
+    public int addFileToMylist(Job job, Mylist mylistEntry) throws AniDBException {
+        return addToMylist(job, mylistEntry, MylistEdit.none()).listEntryId();
     }
 
-    private MylistAddOutcome addMylistEntry(Job job, Mylist mylistEntry, boolean editExisting) throws AniDBException {
-        AniDBConnectionResponse response = send("MYLISTADD", mylistAddParameters(job, mylistEntry, false), true);
+    /**
+     * Makes sure the file is in MyList. A missing entry is created from {@code newEntry}. An existing entry
+     * is kept as it is when {@code edit} is empty; otherwise it is edited with only the fields {@code edit}
+     * supplies, and AniDB keeps every other field.
+     */
+    public MylistAddOutcome addToMylist(Job job, Mylist newEntry, MylistEdit edit) throws AniDBException {
+        AniDBConnectionResponse response = send("MYLISTADD", newEntryParameters(job, newEntry), true);
         if (response == null) {
             return MylistAddOutcome.FAILED;
         }
         switch (response.code) {
             case AniDBConnectionResponse.MYLIST_ENTRY_ADDED:
-                return new MylistAddOutcome(Integer.parseInt(response.data), true, false);
+                return new MylistAddOutcome(Integer.parseInt(response.data), MylistAddOutcome.Result.CREATED);
             case AniDBConnectionResponse.FILE_ALREADY_IN_MYLIST: {
                 // Response format: {lid}|{fid}|{eid}|{aid}|{gid}|{date}|{state}|...
                 String[] fields = StringUtilities.split(response.data, '|');
                 int listEntryId = Integer.parseInt(fields[0]);
-                if (!editExisting) {
+                if (edit.isEmpty()) {
                     error(job.anidbFile.getDefaultName() + " is already in mylist.");
-                    return new MylistAddOutcome(listEntryId, false, false);
+                    return new MylistAddOutcome(listEntryId, MylistAddOutcome.Result.KEPT);
                 }
-                AniDBConnectionResponse editResponse =
-                        send("MYLISTADD", mylistAddParameters(job, mylistEntry, true), true);
+                AniDBConnectionResponse editResponse = send("MYLISTADD", editParameters(listEntryId, edit), true);
                 if (editResponse != null && editResponse.code == AniDBConnectionResponse.MYLIST_ENTRY_EDITED) {
-                    return new MylistAddOutcome(listEntryId, false, true);
+                    return new MylistAddOutcome(listEntryId, MylistAddOutcome.Result.EDITED);
                 }
                 error(job.anidbFile.getDefaultName() + " is already in mylist and could not be updated"
                         + (editResponse == null ? "." : ": " + editResponse.message));
-                return new MylistAddOutcome(listEntryId, false, false);
+                return new MylistAddOutcome(listEntryId, MylistAddOutcome.Result.EDIT_REJECTED);
             }
             case AniDBConnectionResponse.NO_SUCH_MYLIST_FILE:
                 error(job.anidbFile.getDefaultName() + " was not found in AniDB.");
@@ -140,27 +177,59 @@ public class AniDBFileClient extends AniDBConnection {
         return MylistAddOutcome.FAILED;
     }
 
-    private String mylistAddParameters(Job job, Mylist mylistEntry, boolean edit) {
+    private static String newEntryParameters(Job job, Mylist mylistEntry) {
         return "fid=" + job.anidbFile.getFileId() + "&state="
                 + mylistEntry.state + "&filestate="
                 + mylistEntry.filestate + "&viewed="
                 + mylistEntry.viewed + "&source="
                 + escapeForXml(mylistEntry.source) + "&storage="
                 + escapeForXml(mylistEntry.storage) + "&other="
-                + escapeForXml(mylistEntry.other) + "&edit="
-                + (edit ? 1 : 0);
+                + escapeForXml(mylistEntry.other) + "&edit=0";
     }
 
+    private static String editParameters(int listEntryId, MylistEdit edit) {
+        StringBuilder parameters = new StringBuilder("lid=").append(listEntryId);
+        if (edit.state() != null) {
+            parameters.append("&state=").append(edit.state());
+        }
+        if (edit.viewed() != null) {
+            parameters.append("&viewed=").append(edit.viewed() ? 1 : 0);
+        }
+        if (edit.source() != null) {
+            parameters.append("&source=").append(escapeForXml(edit.source()));
+        }
+        if (edit.storage() != null) {
+            parameters.append("&storage=").append(escapeForXml(edit.storage()));
+        }
+        if (edit.other() != null) {
+            parameters.append("&other=").append(escapeForXml(edit.other()));
+        }
+        return parameters.append("&edit=1").toString();
+    }
+
+    /** Whether the requested entry is absent after the desktop removal. */
     public boolean removeFromMylist(int listEntryId, String fileName) throws AniDBException {
+        return removeMylistEntry(listEntryId, fileName) != MylistRemoveOutcome.FAILED;
+    }
+
+    /** The result of a MYLISTDEL request, including an entry removed since the FILE lookup. */
+    public enum MylistRemoveOutcome {
+        REMOVED,
+        ABSENT,
+        FAILED
+    }
+
+    /** Removes one entry, distinguishing an already absent entry from a refused request. */
+    public MylistRemoveOutcome removeMylistEntry(int listEntryId, String fileName) throws AniDBException {
         AniDBConnectionResponse response = send("MYLISTDEL", "lid=" + listEntryId, true);
         switch (response.code) {
             case AniDBConnectionResponse.MYLIST_ENTRY_DELETED:
-                return true;
+                return MylistRemoveOutcome.REMOVED;
             case AniDBConnectionResponse.NO_SUCH_MYLIST_ENTRY:
-                return false;
+                return MylistRemoveOutcome.ABSENT;
             default:
                 error(response.message + " (" + fileName + ")");
         }
-        return false;
+        return MylistRemoveOutcome.FAILED;
     }
 }

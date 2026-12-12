@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import epox.webaom.AppContext;
 import java.lang.reflect.Proxy;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.sql.ResultSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -32,7 +34,36 @@ import org.junit.jupiter.api.Test;
 
 class DatabaseManagerMigrationConfigTest {
     @Test
-    void sqliteMigrationList_includesV8Migration() {
+    void externalUrlsRemainValidWithoutDriversAndOpeningExplainsWhichPackageToUse() throws Exception {
+        // As in the lite JAR, the external managers are present but their optional JDBC drivers are absent.
+        URL classes = DatabaseManagerFactory.class
+                .getProtectionDomain()
+                .getCodeSource()
+                .getLocation();
+        try (URLClassLoader lite = new URLClassLoader(new URL[] {classes}, ClassLoader.getPlatformClassLoader())) {
+            Class<?> factory = lite.loadClass(DatabaseManagerFactory.class.getName());
+            Class<?> manager = lite.loadClass(DatabaseManager.class.getName());
+            for (String driver : List.of("PostgreSQL", "MySQL")) {
+                String url = "jdbc:" + driver.toLowerCase(java.util.Locale.ROOT) + "://db.example/webaom";
+                assertEquals(
+                        true, factory.getMethod("isSupported", String.class).invoke(null, url));
+                Object database = factory.getMethod("create", String.class).invoke(null, url);
+                manager.getMethod("setUiPromptsAvailable", boolean.class).invoke(database, false);
+                for (String operation : List.of("initializeWithoutMigrating", "initialize")) {
+                    assertEquals(
+                            false, manager.getMethod(operation, String.class).invoke(database, url));
+                    String message =
+                            (String) manager.getMethod("getDriverFailureDetail").invoke(database);
+                    assertTrue(message.contains(driver), message);
+                    assertTrue(message.contains("full JAR"), message);
+                    assertTrue(message.contains("SQLite"), message);
+                }
+            }
+        }
+    }
+
+    @Test
+    void sqliteMigrationList_includesV9Migration() {
         assertArrayEquals(
                 new String[] {
                     "db00c.sql",
@@ -43,13 +74,14 @@ class DatabaseManagerMigrationConfigTest {
                     "db07c.sql",
                     "db08c.sql",
                     "db09c.sql",
-                    "db10.sql"
+                    "db10.sql",
+                    "db11.sql"
                 },
                 new SQLiteDatabaseManager().getSqlFiles());
     }
 
     @Test
-    void mysqlMigrationList_includesV8Migration() {
+    void mysqlMigrationList_includesV9Migration() {
         assertArrayEquals(
                 new String[] {
                     "db00.sql",
@@ -60,13 +92,14 @@ class DatabaseManagerMigrationConfigTest {
                     "db07b.sql",
                     "db08b.sql",
                     "db09b.sql",
-                    "db10.sql"
+                    "db10.sql",
+                    "db11.sql"
                 },
                 new MySQLDatabaseManager().getSqlFiles());
     }
 
     @Test
-    void postgresqlMigrationList_includesV8Migration() {
+    void postgresqlMigrationList_includesV9Migration() {
         assertArrayEquals(
                 new String[] {
                     "db00.sql",
@@ -77,7 +110,8 @@ class DatabaseManagerMigrationConfigTest {
                     "db07a.sql",
                     "db08a.sql",
                     "db09a.sql",
-                    "db10.sql"
+                    "db10.sql",
+                    "db11.sql"
                 },
                 new PostgreSQLDatabaseManager().getSqlFiles());
     }
@@ -86,20 +120,20 @@ class DatabaseManagerMigrationConfigTest {
     void mysqlFutureSchemaValidation_rejectsNewerDatabaseVersion() {
         GuardAwareMySQLDatabaseManager manager = new GuardAwareMySQLDatabaseManager();
 
-        assertFalse(manager.validateSchemaVersion(9));
-        assertEquals(9, manager.warnedDetectedVersion);
-        assertEquals(8, manager.warnedSupportedVersion);
+        assertFalse(manager.validateSchemaVersion(10));
+        assertEquals(10, manager.warnedDetectedVersion);
+        assertEquals(9, manager.warnedSupportedVersion);
     }
 
     @Test
     void mysqlUpdateSchema_rejectsFutureVersionBeforeRunningMigrations() {
         SchemaAwareMySQLDatabaseManager manager = new SchemaAwareMySQLDatabaseManager();
         manager.queueQueryResult(null);
-        manager.queueQueryResult(resultSetWithSingleIntRow(9));
+        manager.queueQueryResult(resultSetWithSingleIntRow(10));
 
         assertFalse(manager.runUpdateSchema());
-        assertEquals(9, manager.warnedDetectedVersion);
-        assertEquals(8, manager.warnedSupportedVersion);
+        assertEquals(10, manager.warnedDetectedVersion);
+        assertEquals(9, manager.warnedSupportedVersion);
         assertTrue(manager.executedBatches.isEmpty());
     }
 
@@ -107,7 +141,7 @@ class DatabaseManagerMigrationConfigTest {
     void sharedSchemaValidation_acceptsSupportedVersionWithoutWarning() {
         GuardAwareMySQLDatabaseManager manager = new GuardAwareMySQLDatabaseManager();
 
-        assertTrue(manager.validateSchemaVersion(8));
+        assertTrue(manager.validateSchemaVersion(9));
         assertEquals(-1, manager.warnedDetectedVersion);
         assertEquals(-1, manager.warnedSupportedVersion);
     }
@@ -162,7 +196,7 @@ class DatabaseManagerMigrationConfigTest {
             throw new AssertionError("Consent should never be sought for a future schema version");
         });
 
-        assertFalse(manager.validateSchemaVersion(9));
+        assertFalse(manager.validateSchemaVersion(10));
         assertTrue(manager.hasUnsupportedFutureSchema());
     }
 
@@ -175,8 +209,9 @@ class DatabaseManagerMigrationConfigTest {
         assertTrue(manager.runUpdateSchema());
         assertEquals(-1, manager.warnedDetectedVersion);
         assertEquals(-1, manager.warnedSupportedVersion);
-        assertEquals(2, manager.executedBatches.size());
+        assertEquals(3, manager.executedBatches.size());
         assertTrue(manager.executedBatches.get(0).contains("ALTER TABLE jtb ADD COLUMN jobs_visible"));
+        assertTrue(manager.executedBatches.get(2).contains("ALTER TABLE jtb ADD COLUMN mtime"));
     }
 
     @Test

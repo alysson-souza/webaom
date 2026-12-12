@@ -31,6 +31,8 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.security.MessageDigest;
+import java.util.concurrent.Executor;
+import java.util.function.LongSupplier;
 import java.util.logging.Logger;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
@@ -45,6 +47,10 @@ public class AniDBConnection implements ActionListener {
     public static final int DEFAULT_LOCAL_PORT = 45678;
     private static final int TAG_LENGTH = 5;
     private static final int KEEP_ALIVE_INTERVAL = 3 * 1000 * 60 * 10; // 30 min
+    /** Behind NAT the router forgets the port mapping after a few idle minutes, so pings go out more often. */
+    private static final int NAT_KEEP_ALIVE_INTERVAL = 3 * 1000 * 60; // 3 min
+    /** How long one blocking receive lasts before checking for an interrupt again. */
+    private static final int RECEIVE_SLICE_MILLIS = 200;
 
     private static boolean shutdown = false;
     private static int remainingLoginAttempts = 2;
@@ -52,6 +58,15 @@ public class AniDBConnection implements ActionListener {
     private final AniDBConnectionSettings settings;
     private final Log log;
     private boolean authenticated = false;
+    /** AniDB banned this session or this client: any further packet may extend the ban. */
+    private volatile boolean bannedByAniDB = false;
+    /** The {@link AniDBException} code and message of that ban, which every later request fails with. */
+    private volatile int banCode;
+
+    private volatile String banMessage;
+    /** The last request ran out of retries without a reply, and nothing has been heard from AniDB since. */
+    private volatile boolean aniDBSilent = false;
+
     private boolean loginPromptEnabled = true;
     protected String session = null;
     protected String currentTag = null;
@@ -63,16 +78,31 @@ public class AniDBConnection implements ActionListener {
     private int remainingAuthAttempts = 3;
     private String lastError = "Not Initialized.";
     private SecretKeySpec encryptionKey = null;
+    /** No reply has been decrypted since {@link #encrypt()} set {@link #encryptionKey}. */
+    private boolean firstEncryptedReply = false;
+
     private Cipher cipher;
     private DatagramSocket socket;
     private InetAddress serverAddress;
     private String encoding = "ascii";
+    private AniDBRequestPacing requestPacing;
+    private Executor keepAliveExecutor = AniDBConnection::startKeepAliveThread;
+    private LongSupplier clock = System::currentTimeMillis;
+    private int keepAliveInterval = KEEP_ALIVE_INTERVAL;
+    private int usualKeepAliveInterval = KEEP_ALIVE_INTERVAL;
+    private int natKeepAliveInterval = NAT_KEEP_ALIVE_INTERVAL;
 
     public AniDBConnection(Log log, AniDBConnectionSettings settings) {
         this.log = log;
         this.settings = settings;
         generateTag();
         keepAliveTimer = new Timer(KEEP_ALIVE_INTERVAL, this);
+    }
+
+    private static void startKeepAliveThread(Runnable ping) {
+        Thread thread = new Thread(ping, "AniDB keep-alive");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private void generateTag() {
@@ -85,14 +115,58 @@ public class AniDBConnection implements ActionListener {
         currentTag = sb.toString();
     }
 
+    /**
+     * Runs on the Swing timer thread, so the ping is handed to {@link #keepAliveExecutor}: it waits there for any
+     * request in flight to finish, rather than blocking the user interface while it does.
+     */
     @Override
     public void actionPerformed(ActionEvent event) {
         if (!settings.natEnabled) {
             return;
         }
+        keepAliveExecutor.execute(this::keepAlive);
+    }
+
+    /** Replaces where keep-alive pings run, for tests that need to control it. */
+    void setKeepAliveExecutor(Executor executor) {
+        keepAliveExecutor = executor;
+    }
+
+    /** Replaces the clock the keep-alive measures idle time with, for tests. */
+    void setClock(LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    /** Returns how long the keep-alive waits after a request before it checks whether to ping. */
+    int keepAliveDelayMillis() {
+        return keepAliveTimer.getInitialDelay();
+    }
+
+    /** Shortens the usual and the NAT keep-alive intervals, for tests that watch the timer fire. */
+    void setKeepAliveIntervals(int usualMillis, int natMillis) {
+        usualKeepAliveInterval = usualMillis;
+        natKeepAliveInterval = natMillis;
+        setKeepAliveInterval(usualMillis);
+    }
+
+    /**
+     * Sets the idle time after which a keep-alive ping goes out. Both timer delays are set, because each request
+     * restarts the timer, which then waits its initial delay. A timer already waiting, as it is once the AUTH reply
+     * that detects NAT has arrived, starts its wait again with the new delay.
+     */
+    private void setKeepAliveInterval(int intervalMillis) {
+        keepAliveInterval = intervalMillis;
+        keepAliveTimer.setInitialDelay(intervalMillis);
+        keepAliveTimer.setDelay(intervalMillis);
+        if (keepAliveTimer.isRunning()) {
+            keepAliveTimer.restart();
+        }
+    }
+
+    private synchronized void keepAlive() {
         try {
-            long now = System.currentTimeMillis();
-            if ((now - timestamp) > KEEP_ALIVE_INTERVAL) {
+            long now = clock.getAsLong();
+            if ((now - timestamp) >= keepAliveInterval) {
                 ping();
             }
         } catch (SocketTimeoutException ex) {
@@ -106,6 +180,14 @@ public class AniDBConnection implements ActionListener {
     // PASSW
     public void set(String username, String password, String apiKey) {
         userPass = new UserPass(username, password, apiKey);
+    }
+
+    /**
+     * Shares this connection's request pacing with other senders, such as another process that held the AniDB
+     * session lock before: requests wait for the time it allows, and each send records when the next may go out.
+     */
+    public void setRequestPacing(AniDBRequestPacing pacing) {
+        requestPacing = pacing;
     }
 
     /** Controls whether authentication failures may open the Swing login dialog. */
@@ -149,13 +231,45 @@ public class AniDBConnection implements ActionListener {
         return authenticated;
     }
 
-    public int ping() throws IOException, AniDBException {
-        sendRaw("PING", true);
+    public synchronized int ping() throws IOException, AniDBException {
+        refuseAfterBan();
+        generateTag();
+        try {
+            sendRaw("PING tag=" + currentTag, true);
+        } catch (AniDBException ex) {
+            noteBan(ex);
+            throw ex;
+        }
+        aniDBSilent = false;
         return (int) timeUsed;
     }
 
+    /** Remembers a ban, after which no further packet is sent on this session. */
+    private void noteBan(AniDBException ex) {
+        if (ex.is(AniDBException.USER_BANNED) || ex.is(AniDBException.CLIENT_BANNED)) {
+            banCode = ex.is(AniDBException.USER_BANNED) ? AniDBException.USER_BANNED : AniDBException.CLIENT_BANNED;
+            banMessage = ex.getMessage();
+            bannedByAniDB = true;
+            authenticated = false;
+        }
+    }
+
+    /**
+     * Fails, sending nothing, once AniDB has banned this connection: another packet may extend the ban, whichever
+     * request it is. A keep-alive ping can hear of the ban while no request is running, so a queued one must not
+     * go out after it.
+     */
+    private void refuseAfterBan() throws AniDBException {
+        if (bannedByAniDB) {
+            throw new AniDBException(banCode, banMessage);
+        }
+    }
+
     @SuppressWarnings("java:S5542") // ECB mode required by AniDB protocol
-    public int encrypt() throws IOException, AniDBException {
+    public synchronized int encrypt() throws IOException, AniDBException {
+        if (userPass == null) {
+            throw new AniDBException(AniDBException.CLIENT_USER, "No AniDB login is set.");
+        }
         if (userPass.apiKey == null || userPass.apiKey.isEmpty()) {
             return ping();
         }
@@ -168,6 +282,7 @@ public class AniDBConnection implements ActionListener {
                 byte[] keyBytes = digest.digest();
                 encryptionKey = new SecretKeySpec(keyBytes, "AES");
                 cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
+                firstEncryptedReply = true;
                 return (int) timeUsed;
             } catch (Exception ex) {
                 LOGGER.warning("Encryption setup failed: " + ex.getMessage());
@@ -221,6 +336,9 @@ public class AniDBConnection implements ActionListener {
             case AniDBConnectionResponse.LOGIN_FAILED:
                 error("Login Failed");
                 return retryLoginIfAllowed();
+            case AniDBConnectionResponse.INTERNAL_SERVER_ERROR:
+                // AniDB failed, not the login: report it as the server error it is, so it can be tried again later.
+                throw new AniDBException(AniDBException.ANIDB_SERVER_ERROR, response.code + " " + response.message);
             default:
                 error(response.message);
         }
@@ -236,6 +354,7 @@ public class AniDBConnection implements ActionListener {
             session = response.data;
         }
         authenticated = true;
+        bannedByAniDB = false;
         remainingAuthAttempts = 2;
     }
 
@@ -246,9 +365,10 @@ public class AniDBConnection implements ActionListener {
         try {
             int port = Integer.parseInt(response.data.substring(1 + response.data.lastIndexOf(':')));
             if (port != settings.localPort) {
-                int natKeepAliveInterval = 3 * 1000 * 60; // 3 min
-                keepAliveTimer.setDelay(natKeepAliveInterval);
+                setKeepAliveInterval(natKeepAliveInterval);
                 debug("! Nat detected.");
+            } else {
+                setKeepAliveInterval(usualKeepAliveInterval);
             }
         } catch (NumberFormatException ex) {
             LOGGER.warning("NAT detection failed: " + ex.getMessage());
@@ -275,7 +395,19 @@ public class AniDBConnection implements ActionListener {
             }
             return true;
         }
-        AniDBConnectionResponse response = send("LOGOUT", null, true);
+        AniDBConnectionResponse response;
+        // Holding the lock requests take, so that one still in flight, such as during a Ctrl-C, ends first and
+        // what it heard from AniDB decides.
+        synchronized (this) {
+            if (bannedByAniDB || aniDBSilent) {
+                // A ban ends the session on AniDB's side, and another packet may extend it; to a server that
+                // stopped replying, LOGOUT would only sit through its own retries. AniDB drops the session after
+                // 35 idle minutes.
+                authenticated = false;
+                return true;
+            }
+            response = send("LOGOUT", null, true);
+        }
         if (response == null) {
             return false;
         }
@@ -353,13 +485,23 @@ public class AniDBConnection implements ActionListener {
         while (timeoutCount++ < settings.maxTimeouts && !shutdown) {
             try {
                 response = sendWithSession(operation, param, wait);
-                if (response != null
-                        && !operation.equals("LOGOUT")
-                        && (response.code == AniDBConnectionResponse.LOGIN_FIRST
-                                || response.code == AniDBConnectionResponse.INVALID_SESSION)) {
-                    login();
-                    return sendWithSession(operation, param, wait);
+                if (!operation.equals("LOGOUT") && sessionRejected(response)) {
+                    authenticated = false;
+                    session = null;
+                    if (operation.equals("AUTH") || !login()) {
+                        throw new AniDBException(
+                                AniDBException.ANIDB_SERVER_ERROR, "Could not renew the AniDB session.");
+                    }
+                    response = sendWithSession(operation, param, wait);
+                    if (sessionRejected(response)) {
+                        authenticated = false;
+                        session = null;
+                        throw new AniDBException(
+                                AniDBException.ANIDB_SERVER_ERROR,
+                                "AniDB rejected the renewed session. Try again later.");
+                    }
                 }
+                aniDBSilent = false;
                 return response;
             } catch (SocketTimeoutException ex) {
                 if (shutdown) {
@@ -379,11 +521,19 @@ public class AniDBConnection implements ActionListener {
         if (shutdown) {
             throw new AniDBException(AniDBException.CLIENT_SYSTEM, "Connection shutdown");
         }
+        aniDBSilent = true;
         throw new AniDBException(AniDBException.ANIDB_UNREACHABLE, getLastError());
+    }
+
+    private static boolean sessionRejected(AniDBConnectionResponse response) {
+        return response != null
+                && (response.code == AniDBConnectionResponse.LOGIN_FIRST
+                        || response.code == AniDBConnectionResponse.INVALID_SESSION);
     }
 
     private AniDBConnectionResponse sendWithSession(String operation, String param, boolean wait)
             throws IOException, AniDBException {
+        refuseAfterBan();
         if (param != null) {
             if (session != null) {
                 param += "&s=" + session;
@@ -397,7 +547,13 @@ public class AniDBConnection implements ActionListener {
         } else {
             param = "tag=" + currentTag;
         }
-        return sendRaw(operation + " " + param, wait);
+        try {
+            return sendRaw(operation + " " + param, wait);
+        } catch (AniDBException ex) {
+            // Every request but PING passes here, ENCRYPT and AUTH included, so each notes a ban it is answered with.
+            noteBan(ex);
+            throw ex;
+        }
     }
 
     /** Package-visible transport boundary for deterministic protocol testing. */
@@ -414,6 +570,12 @@ public class AniDBConnection implements ActionListener {
                 if (timeDelta < settings.packetDelay) {
                     debug("- Sleep: " + (settings.packetDelay - timeDelta));
                     Thread.sleep(settings.packetDelay - timeDelta);
+                }
+                AniDBRequestPacing pacing = requestPacing;
+                long handoffWait = pacing == null ? 0 : pacing.nextPermittedSendMillis() - System.currentTimeMillis();
+                if (handoffWait > 0) {
+                    debug("- Sleep for the shared request pacing: " + handoffWait);
+                    Thread.sleep(handoffWait);
                 }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
@@ -456,6 +618,10 @@ public class AniDBConnection implements ActionListener {
 
         DatagramPacket outPacket = new DatagramPacket(outData, length, activeServerAddress, settings.remotePort);
         timestamp = System.currentTimeMillis();
+        AniDBRequestPacing pacing = requestPacing;
+        if (pacing != null) {
+            pacing.recordSend(timestamp + settings.packetDelay);
+        }
 
         activeSocket.send(outPacket);
 
@@ -477,6 +643,33 @@ public class AniDBConnection implements ActionListener {
         return null;
     }
 
+    /**
+     * Waits up to the configured timeout for a datagram, as {@link DatagramSocket#receive} does, but in short slices
+     * so that an interrupt (Ctrl-C on the command line) ends the wait at once. The interrupt stays set, and the
+     * request is not retried: whatever AniDB does with it is left to the caller to report.
+     */
+    private void receiveInterruptibly(DatagramSocket activeSocket, DatagramPacket inPacket)
+            throws IOException, AniDBException {
+        long deadline =
+                settings.timeoutMillis > 0 ? System.currentTimeMillis() + settings.timeoutMillis : Long.MAX_VALUE;
+        while (true) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new AniDBException(AniDBException.CLIENT_SYSTEM, "Interrupted while waiting for AniDB to reply.");
+            }
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                throw new SocketTimeoutException("Receive timed out");
+            }
+            activeSocket.setSoTimeout((int) Math.min(RECEIVE_SLICE_MILLIS, remaining));
+            try {
+                activeSocket.receive(inPacket);
+                return;
+            } catch (SocketTimeoutException slice) {
+                // Check for an interrupt, then keep waiting until the deadline.
+            }
+        }
+    }
+
     private AniDBConnectionResponse receive(DatagramSocket activeSocket) throws IOException, AniDBException {
         if (shutdown) {
             return null;
@@ -489,7 +682,7 @@ public class AniDBConnection implements ActionListener {
         byte[] buffer = new byte[bufferSize];
         DatagramPacket inPacket = new DatagramPacket(buffer, bufferSize);
 
-        activeSocket.receive(inPacket);
+        receiveInterruptibly(activeSocket, inPacket);
         timeUsed = System.currentTimeMillis() - timestamp;
         timestamp += timeUsed / 2; // test, share used time
 
@@ -504,10 +697,20 @@ public class AniDBConnection implements ActionListener {
                 debug("! Decryption failed: " + ex.getMessage());
                 encryptionKey = null;
                 cipher = null;
+                if (firstEncryptedReply) {
+                    // AniDB encrypts with the API key set in the user's profile, so the very first reply failing
+                    // means WebAOM's key is another one, such as the key before a change on AniDB.
+                    throw new AniDBException(
+                            AniDBException.API_KEY_MISMATCH,
+                            "AniDB's reply could not be decrypted with the saved API key. It probably differs from the"
+                                    + " API key in your AniDB profile: save the current one, or remove it to log in"
+                                    + " without encryption.");
+                }
                 throw new AniDBException(AniDBException.ENCRYPTION);
             }
+            firstEncryptedReply = false;
         }
-        if (buffer.length > 1 && buffer[0] == 0 && buffer[1] == 0) {
+        if (length > 1 && buffer[0] == 0 && buffer[1] == 0) {
             try {
                 Inflater decompressor = new Inflater();
                 decompressor.setInput(buffer, 2, length - 2);
@@ -523,9 +726,11 @@ public class AniDBConnection implements ActionListener {
             byte[] rawData = new byte[length];
             System.arraycopy(buffer, 0, rawData, 0, length);
             String responseString = new String(rawData, encoding);
-            responseString = responseString.substring(0, responseString.length() - 1);
+            if (responseString.endsWith("\n")) {
+                responseString = responseString.substring(0, responseString.length() - 1);
+            }
             debug("< " + responseString);
-            return new AniDBConnectionResponse(currentTag, TAG_LENGTH, responseString);
+            return new AniDBConnectionResponse(currentTag, responseString);
         } catch (TagMismatchException ex) {
             debug("! Wrong tag! Should be: " + currentTag);
             return receive(activeSocket);

@@ -33,13 +33,6 @@ public class AnimeGroup extends AniDBEntity {
      * @return percentage of episodes available from this group
      */
     public int getCompletionPercent() {
-        int maxEpisodes = anime.episodeCount;
-        if (maxEpisodes == 0) {
-            maxEpisodes = -anime.latestEpisode;
-        }
-        if (maxEpisodes == 0) {
-            return 0;
-        }
-        return (size() * 100) / maxEpisodes;
+        return anime.percentOfEpisodes(size());
     }
 }

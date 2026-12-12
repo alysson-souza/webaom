@@ -61,7 +61,7 @@ class StringUtilitiesTest {
     }
 
     @Test
-    void htmlHelpersRecordLooseLegacyParsing() {
+    void htmlHelpersDecodeValidReferencesAndKeepMalformedOnesAsText() {
         assertNull(StringUtilities.dehtmlize(null));
         assertEquals("Hello world", StringUtilities.dehtmlize("<b>Hello</b> <i>world</i>"));
         assertEquals("prefix", StringUtilities.dehtmlize("prefix<unclosed"));
@@ -71,9 +71,9 @@ class StringUtilitiesTest {
         assertEquals("&#no;", StringUtilities.htmldesc("&#no;"));
         assertEquals("&#12x;", StringUtilities.htmldesc("&#12x;"));
         assertEquals("plain;", StringUtilities.htmldesc("plain;"));
-
-        // TODO: Review whether an unterminated numeric reference should be discarded instead of preserved.
-        assertEquals("prefix", StringUtilities.htmldesc("prefix&#65"));
+        assertEquals("prefix&#65", StringUtilities.htmldesc("prefix&#65"));
+        assertEquals("x &#12A", StringUtilities.htmldesc("x &#12&#65;"));
+        assertEquals("&#12&amp;", StringUtilities.htmldesc("&#12&amp;"));
     }
 
     @Test
@@ -87,7 +87,7 @@ class StringUtilitiesTest {
     }
 
     @Test
-    void fileToStringReadsSmallFilesAndRejectsMissingOrOversizedFiles() throws Exception {
+    void fileToStringReadsSmallAndEmptyFilesAndRejectsMissingOrOversizedFiles() throws Exception {
         Path text = tempDir.resolve("text.txt");
         Files.writeString(text, "ASCII content", StandardCharsets.US_ASCII);
         assertEquals("ASCII content", StringUtilities.fileToString(text.toString()));
@@ -100,8 +100,7 @@ class StringUtilitiesTest {
 
         Path empty = tempDir.resolve("empty.txt");
         Files.createFile(empty);
-        // TODO: Review whether reading an empty file should return an empty string rather than throw.
-        assertThrows(IllegalArgumentException.class, () -> StringUtilities.fileToString(empty.toString()));
+        assertEquals("", StringUtilities.fileToString(empty.toString()));
     }
 
     @Test

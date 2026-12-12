@@ -56,6 +56,17 @@ class CliCommandValidationCharacterizationTest {
     }
 
     @Test
+    void aNamedRulesFileThatDoesNotExistIsAUsageError() {
+        Invocation rename = invoke("rename", "--rules", "no-such-rules.txt", "not-opened.mkv");
+        Invocation check = invoke("rules", "check", "no-such-rules.txt");
+
+        assertEquals(2, rename.exitCode());
+        assertTrue(rename.err().contains("no-such-rules.txt"));
+        assertEquals(2, check.exitCode());
+        assertTrue(check.err().contains("no-such-rules.txt"));
+    }
+
+    @Test
     void invalidFileFormatAndMylistStateAreRejectedBeforeAnyIo() {
         Invocation format = invoke("hash", "--format", "yaml", "not-opened.mkv");
         Invocation state = invoke("mylist", "add", "--state", "floppy", "not-opened.mkv");
@@ -64,6 +75,8 @@ class CliCommandValidationCharacterizationTest {
         assertTrue(format.err().contains("Invalid value for option '--format'"));
         assertEquals(2, state.exitCode());
         assertTrue(state.err().contains("Invalid value for option '--state'"));
+        // The hint names the whole command path, not just the leaf "add".
+        assertTrue(state.err().contains("Try 'webaom mylist add --help'"));
     }
 
     @Test

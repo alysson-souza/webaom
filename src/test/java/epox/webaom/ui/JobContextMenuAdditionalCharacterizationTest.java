@@ -81,10 +81,10 @@ class JobContextMenuAdditionalCharacterizationTest {
     }
 
     @Test
-    void commandMetadataPreservesLabelsSeparatorsAndSingleSelectionFlags() {
+    void commandMetadataGivesLabelsSeparatorsAndSingleSelectionFlagsAndNoLabelForUnknownIds() {
         assertEquals("Pause", JobContextMenu.commandText(JobActionCommand.PAUSE.id()));
-        // TODO: Replace the legacy fallback text when invalid context-menu command IDs are reviewed.
-        assertEquals("fook", JobContextMenu.commandText(-1));
+        assertNull(JobContextMenu.commandText(-1));
+        assertNull(JobContextMenu.commandText(JobActionCommand.SEPARATOR_0.id()));
         assertTrue(JobContextMenu.separator(JobActionCommand.SEPARATOR_0.id()));
         assertFalse(JobContextMenu.separator(-1));
         assertTrue(JobContextMenu.single(JobActionCommand.SHOW_INFO.id()));

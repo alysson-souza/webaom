@@ -17,12 +17,17 @@
 package epox.webaom.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,10 +43,14 @@ import epox.webaom.data.Anime;
 import epox.webaom.data.Episode;
 import epox.webaom.data.Group;
 import epox.webaom.db.DatabaseManager;
+import epox.webaom.net.AniDBException;
 import epox.webaom.net.AniDBFileClient;
+import epox.webaom.net.AniDBFileClient.MylistAddOutcome.Result;
+import epox.webaom.net.AniDBFileClient.MylistRemoveOutcome;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
@@ -95,8 +104,7 @@ class CliApplicationMylistTest {
     @Test
     void addReportsCreatedWhenAniDBCreatesANewEntry() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(98765, true, false));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(98765, Result.CREATED));
         CliApplication application = application(client);
 
         List<CliFileResult> results = application.mylist(
@@ -111,16 +119,37 @@ class CliApplicationMylistTest {
     }
 
     @Test
+    void addKeepsAnExistingEntryWhenNoFieldFlagIsGiven() throws Exception {
+        AniDBFileClient client = identifiedClient();
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(55555, Result.KEPT));
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.ADD,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        ArgumentCaptor<AniDBFileClient.MylistEdit> edit = ArgumentCaptor.forClass(AniDBFileClient.MylistEdit.class);
+        verify(client).addToMylist(any(Job.class), any(), edit.capture());
+        assertTrue(edit.getValue().isEmpty());
+        assertEquals(CliFileResult.Status.MYLIST_PRESENT, result.status);
+        assertEquals("already listed (kept)", result.message);
+        assertFalse(result.failed());
+        assertEquals(55555, result.job.mylistId);
+    }
+
+    @Test
     void addReportsUpdatedWhenAniDBEditsAnExistingEntry() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(55555, false, true));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(55555, Result.EDITED));
         CliApplication application = application(client);
 
         List<CliFileResult> results = application.mylist(
                 List.of(mediaFile()),
                 CliApplication.MylistAction.ADD,
-                CliApplication.MylistOverrides.none(),
+                new CliApplication.MylistOverrides(null, null, null, "NAS", null),
                 silentOutput());
 
         assertEquals(1, results.size());
@@ -131,15 +160,14 @@ class CliApplicationMylistTest {
     @Test
     void addReportsFailedWhenAniDBRejectsTheEdit() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(55555, false, false));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(55555, Result.EDIT_REJECTED));
         when(client.getLastError()).thenReturn("Entry is locked");
         CliApplication application = application(client);
 
         List<CliFileResult> results = application.mylist(
                 List.of(mediaFile()),
                 CliApplication.MylistAction.ADD,
-                CliApplication.MylistOverrides.none(),
+                new CliApplication.MylistOverrides(true, null, null, null, null),
                 silentOutput());
 
         assertEquals(1, results.size());
@@ -148,8 +176,9 @@ class CliApplicationMylistTest {
     }
 
     @Test
-    void statusReportsCachedMylistPresenceWithoutMutatingTheEntry() throws Exception {
-        AniDBFileClient client = identifiedClient(321);
+    void statusReportsStoredMylistPresenceWithoutContactingAniDB() throws Exception {
+        AniDBFileClient client = mock(AniDBFileClient.class);
+        storedIdentification(321);
 
         CliFileResult result = application(client)
                 .mylist(
@@ -161,12 +190,75 @@ class CliApplicationMylistTest {
 
         assertEquals(CliFileResult.Status.MYLIST_PRESENT, result.status);
         assertEquals(321, result.job.mylistId);
+        verify(client, never()).connect();
+    }
+
+    @Test
+    void statusOfAFileWebAOMHasNeverSeenIsNotCachedAndNeedsNoLogin() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        when(AppContext.databaseManager.getJob(any(Job.class), eq(false))).thenReturn(-1);
+        AniDBFileClient client = mock(AniDBFileClient.class);
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.STATUS,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.NOT_CACHED, result.status);
+        assertFalse(result.failed());
+        assertTrue(result.hashes.isEmpty());
+        verify(client, never()).connect();
+    }
+
+    @Test
+    void statusOfAFileStoredAsUnknownToAniDBIsUnknown() throws Exception {
+        when(AppContext.databaseManager.getJob(any(Job.class), eq(false))).thenAnswer(invocation -> {
+            Job job = invocation.getArgument(0);
+            job.fileModifiedTime = job.currentFile.lastModified();
+            job.ed2kHash = "stored-ed2k";
+            return Job.UNKNOWN;
+        });
+        AniDBFileClient client = mock(AniDBFileClient.class);
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.STATUS,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.UNKNOWN, result.status);
+        verify(client, never()).connect();
+    }
+
+    @Test
+    void mylistWritesAskForALoginBeforeTouchingAnyFile() throws Exception {
+        AppContext.userPass.username = null;
+        AppContext.userPass.password = null;
+        storedIdentification(321);
+        AniDBFileClient client = mock(AniDBFileClient.class);
+
+        CliException failure = assertThrows(CliException.class, () -> application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput()));
+
+        assertEquals(4, failure.exitCode());
+        assertTrue(failure.getMessage().startsWith("AniDB login required to update MyList for these files."));
+        verify(client, never()).connect();
     }
 
     @Test
     void statusAndRemoveReportAnAbsentMylistEntry() throws Exception {
-        AniDBFileClient statusClient = identifiedClient();
-        CliFileResult status = application(statusClient)
+        storedIdentification(0);
+        CliFileResult status = application(mock(AniDBFileClient.class))
                 .mylist(
                         List.of(mediaFile()),
                         CliApplication.MylistAction.STATUS,
@@ -176,6 +268,7 @@ class CliApplicationMylistTest {
         assertEquals(CliFileResult.Status.MYLIST_ABSENT, status.status);
 
         AppContext.jobs = new JobList();
+        AppContext.databaseManager = mock(DatabaseManager.class);
         AniDBFileClient removeClient = identifiedClient();
         CliFileResult remove = application(removeClient)
                 .mylist(
@@ -189,9 +282,28 @@ class CliApplicationMylistTest {
     }
 
     @Test
+    void whenAnEntryWasRemovedExternallyReportItAbsentAndClearCachedMembership() throws Exception {
+        AniDBFileClient client = identifiedClient(654);
+        when(client.removeMylistEntry(654, "episode.mkv")).thenReturn(MylistRemoveOutcome.ABSENT);
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(mediaFile()),
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.MYLIST_ABSENT, result.status);
+        assertFalse(result.failed());
+        assertEquals(0, result.job.mylistId);
+        assertTrue(result.message.contains("already absent"), result.message);
+    }
+
+    @Test
     void removeClearsAnExistingMylistEntryAndPersistsTheJob() throws Exception {
         AniDBFileClient client = identifiedClient(654);
-        when(client.removeFromMylist(654, "episode.mkv")).thenReturn(true);
+        when(client.removeMylistEntry(654, "episode.mkv")).thenReturn(MylistRemoveOutcome.REMOVED);
 
         CliFileResult result = application(client)
                 .mylist(
@@ -203,13 +315,108 @@ class CliApplicationMylistTest {
 
         assertEquals(CliFileResult.Status.MYLIST_REMOVED, result.status);
         assertEquals(0, result.job.mylistId);
-        verify(client).removeFromMylist(654, "episode.mkv");
+        verify(client).removeMylistEntry(654, "episode.mkv");
+    }
+
+    @Test
+    void addingAFileAndItsSymlinkAppliesFieldChangesOnlyOnce() throws Exception {
+        Path file = mediaFile();
+        Path link = CliApplicationRenameCharacterizationTest.createSymbolicLinkOrSkip(
+                temporaryDirectory.resolve("link.mkv"), file.getFileName());
+        AniDBFileClient client = identifiedClient(654);
+        when(client.addToMylist(any(), any(), any())).thenReturn(outcome(654, Result.EDITED));
+
+        List<CliFileResult> results = application(client)
+                .mylist(
+                        List.of(file, link),
+                        CliApplication.MylistAction.ADD,
+                        new CliApplication.MylistOverrides(null, null, null, "NAS", null),
+                        silentOutput());
+
+        verify(client).addToMylist(any(), any(), any());
+        assertEquals(
+                List.of(file, link),
+                results.stream().map(result -> result.source).toList());
+        assertEquals(CliFileResult.Status.MYLIST_ADDED, results.getFirst().status);
+        assertEquals(CliFileResult.Status.MYLIST_PRESENT, results.getLast().status);
+        assertTrue(results.stream().allMatch(result -> result.job.mylistId == 654 && !result.failed()));
+    }
+
+    @Test
+    void removingAFileAndItsSymlinkDeletesOneEntryAndReportsBothPaths() throws Exception {
+        Path file = mediaFile();
+        Path link = CliApplicationRenameCharacterizationTest.createSymbolicLinkOrSkip(
+                temporaryDirectory.resolve("link.mkv"), file.getFileName());
+        AniDBFileClient client = identifiedClient(654);
+        when(client.removeMylistEntry(eq(654), anyString())).thenReturn(MylistRemoveOutcome.REMOVED);
+
+        List<CliFileResult> results = application(client)
+                .mylist(
+                        List.of(file, link),
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput());
+
+        verify(client).removeMylistEntry(eq(654), anyString());
+        assertEquals(
+                List.of(file, link),
+                results.stream().map(result -> result.source).toList());
+        assertEquals(CliFileResult.Status.MYLIST_REMOVED, results.getFirst().status);
+        assertEquals(CliFileResult.Status.MYLIST_ABSENT, results.getLast().status);
+        assertTrue(results.stream().allMatch(result -> result.job.mylistId == 0 && !result.failed()));
+    }
+
+    @Test
+    void removeHashesTheFileAndRemovesTheEntryAniDBHasForThatHash() throws Exception {
+        // The cached identification still looks current, but a same-size replacement can keep the old time;
+        // removing the wrong entry can't be undone, so remove never trusts the cached file id.
+        Path file = mediaFile();
+        storedIdentification(321);
+        AniDBFileClient client = identifiedClient(654);
+        when(client.removeMylistEntry(654, "episode.mkv")).thenReturn(MylistRemoveOutcome.REMOVED);
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(file),
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.MYLIST_REMOVED, result.status);
+        assertEquals(ed2k(file), result.job.ed2kHash);
+        verify(client).lookupFile(eq(Files.size(file)), eq(ed2k(file)), anyString());
+        verify(client, never()).lookupFile(anyInt(), anyString());
+        verify(client).removeMylistEntry(654, "episode.mkv");
+        verify(client, never()).removeMylistEntry(eq(321), anyString());
+    }
+
+    @Test
+    void addRehashesAJobStoredWithoutAModificationTimeAndLooksItUpByTheNewHash() throws Exception {
+        Path file = mediaFile();
+        storedIdentification(321, false);
+        AniDBFileClient client = identifiedClient();
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(98765, Result.CREATED));
+
+        CliFileResult result = application(client)
+                .mylist(
+                        List.of(file),
+                        CliApplication.MylistAction.ADD,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput())
+                .getFirst();
+
+        assertEquals(CliFileResult.Status.MYLIST_ADDED, result.status);
+        assertEquals(ed2k(file), result.job.ed2kHash);
+        assertEquals(file.toFile().lastModified(), result.job.fileModifiedTime);
+        verify(client).lookupFile(eq(Files.size(file)), eq(ed2k(file)), anyString());
+        verify(client, never()).lookupFile(anyInt(), anyString());
     }
 
     @Test
     void failedRemoveUsesTheCurrentConnectionError() throws Exception {
         AniDBFileClient client = identifiedClient(654);
-        when(client.removeFromMylist(654, "episode.mkv")).thenReturn(false);
+        when(client.removeMylistEntry(654, "episode.mkv")).thenReturn(MylistRemoveOutcome.FAILED);
         when(client.getLastError()).thenReturn("Removal rejected");
 
         CliFileResult result = application(client)
@@ -225,10 +432,9 @@ class CliApplicationMylistTest {
     }
 
     @Test
-    void explicitMylistOverridesReplaceEveryConfiguredDefault() throws Exception {
+    void fieldFlagsFillTheNewEntryAndAreTheOnlyFieldsEditedOnAnExistingOne() throws Exception {
         AniDBFileClient client = identifiedClient();
-        when(client.addOrEditMylistEntry(any(Job.class), any()))
-                .thenReturn(new AniDBFileClient.MylistAddOutcome(123, true, false));
+        when(client.addToMylist(any(Job.class), any(), any())).thenReturn(outcome(123, Result.CREATED));
         CliApplication.MylistOverrides overrides =
                 new CliApplication.MylistOverrides(true, 4, "BluRay", "Shelf", "Loaned");
 
@@ -237,7 +443,8 @@ class CliApplicationMylistTest {
                 .getFirst();
 
         ArgumentCaptor<epox.webaom.data.Mylist> captured = ArgumentCaptor.forClass(epox.webaom.data.Mylist.class);
-        verify(client).addOrEditMylistEntry(any(Job.class), captured.capture());
+        ArgumentCaptor<AniDBFileClient.MylistEdit> edit = ArgumentCaptor.forClass(AniDBFileClient.MylistEdit.class);
+        verify(client).addToMylist(any(Job.class), captured.capture(), edit.capture());
         epox.webaom.data.Mylist mylist = captured.getValue();
         assertEquals(CliFileResult.Status.MYLIST_ADDED, result.status);
         assertEquals(4, mylist.state);
@@ -245,6 +452,84 @@ class CliApplicationMylistTest {
         assertEquals("Shelf", mylist.storage);
         assertEquals("BluRay", mylist.source);
         assertEquals("Loaned", mylist.other);
+        assertEquals(new AniDBFileClient.MylistEdit(4, true, "BluRay", "Shelf", "Loaned"), edit.getValue());
+    }
+
+    @Test
+    void banDuringMylistWritesStopsTheBatchAndKeepsCompletedOutcomes() throws Exception {
+        AniDBFileClient client = identifiedClient();
+        when(client.addToMylist(any(Job.class), any(), any()))
+                .thenReturn(outcome(1, Result.CREATED))
+                .thenThrow(new AniDBException(AniDBException.USER_BANNED, "Banned: flooding"));
+        List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"), mediaFile("c.mkv"), mediaFile("d.mkv"));
+
+        CliException stopped = assertThrows(CliException.class, () -> application(client)
+                .mylist(files, CliApplication.MylistAction.ADD, CliApplication.MylistOverrides.none(), silentOutput()));
+
+        assertEquals(5, stopped.exitCode());
+        assertTrue(stopped.getMessage().contains("2 files were not tried."));
+        // During the apply phase the counts are the real step totals.
+        assertTrue(
+                stopped.getMessage().contains("Stopped after 2/4 files: 1 added to MyList, 1 failed."),
+                stopped.getMessage());
+        verify(client, times(2)).addToMylist(any(Job.class), any(), any());
+        List<CliFileResult> completed = stopped.completedResults();
+        assertEquals(2, completed.size());
+        assertEquals(CliFileResult.Status.MYLIST_ADDED, completed.get(0).status);
+        assertEquals(CliFileResult.Status.FAILED, completed.get(1).status);
+    }
+
+    @Test
+    void illegalInputDuringMylistWritesStopsTheBatchAsNeedingTheUser() throws Exception {
+        AniDBFileClient client = identifiedClient();
+        when(client.addToMylist(any(Job.class), any(), any()))
+                .thenThrow(new AniDBException(AniDBException.ILLEGAL_INPUT, "Illegal Input or Access Denied"));
+        List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"));
+
+        CliException stopped = assertThrows(CliException.class, () -> application(client)
+                .mylist(files, CliApplication.MylistAction.ADD, CliApplication.MylistOverrides.none(), silentOutput()));
+
+        // Reply 505: sending the same request again later gets the same answer.
+        assertEquals(4, stopped.exitCode());
+        assertTrue(stopped.getMessage().contains("illegal input or access denied"), stopped.getMessage());
+        assertFalse(stopped.getMessage().contains("again later is safe"), stopped.getMessage());
+        verify(client, times(1)).addToMylist(any(Job.class), any(), any());
+    }
+
+    @Test
+    void timeoutDuringMylistRemoveStopsTheBatchAsUnavailable() throws Exception {
+        AniDBFileClient client = identifiedClient(654);
+        when(client.removeMylistEntry(anyInt(), anyString()))
+                .thenThrow(new AniDBException(AniDBException.ANIDB_UNREACHABLE, "timed out"));
+        List<Path> files = List.of(mediaFile("a.mkv"), mediaFile("b.mkv"));
+
+        CliException stopped = assertThrows(CliException.class, () -> application(client)
+                .mylist(
+                        files,
+                        CliApplication.MylistAction.REMOVE,
+                        CliApplication.MylistOverrides.none(),
+                        silentOutput()));
+
+        assertEquals(3, stopped.exitCode());
+        assertTrue(stopped.getMessage().contains("1 file was not tried."));
+        verify(client, times(1)).removeMylistEntry(anyInt(), anyString());
+        CliFileResult inFlight = stopped.completedResults().getFirst();
+        assertEquals(CliFileResult.Status.FAILED, inFlight.status);
+        assertTrue(inFlight.message.contains("may or may not have been applied"));
+    }
+
+    private static String ed2k(Path file) throws Exception {
+        return new FileHasher()
+                .hash(file, java.util.EnumSet.of(FileHasher.Algorithm.ED2K))
+                .get(FileHasher.Algorithm.ED2K);
+    }
+
+    private static AniDBFileClient.MylistAddOutcome outcome(int listEntryId, Result result) {
+        return new AniDBFileClient.MylistAddOutcome(listEntryId, result);
+    }
+
+    private Path mediaFile(String name) throws Exception {
+        return Files.writeString(temporaryDirectory.resolve(name), "video content " + name);
     }
 
     private static CliOutput silentOutput() {
@@ -271,12 +556,12 @@ class CliApplicationMylistTest {
         when(client.connect()).thenReturn(true);
         when(client.encrypt()).thenReturn(25);
         when(client.login()).thenReturn(true);
-        when(client.retrieveFileData(anyInt(), anyString())).thenReturn(fileFields());
-        when(client.retrieveFileData(anyLong(), any(), anyString())).thenReturn(fileFields());
+        when(client.lookupFile(anyInt(), anyString()))
+                .thenReturn(new AniDBFileClient.FileLookup(fileFields(), false, null));
+        when(client.lookupFile(anyLong(), any(), anyString()))
+                .thenReturn(new AniDBFileClient.FileLookup(fileFields(), false, null));
 
-        AniDBFile anidbFile = new AniDBFile(4242);
-        anidbFile.setFileId(4242);
-        anidbFile.setMylistEntryId(mylistEntryId);
+        var ids = new HashMap<String, Integer>();
         Anime anime = new Anime(10);
         anime.romajiTitle = "Test Anime";
         Episode episode = new Episode(20);
@@ -285,6 +570,10 @@ class CliApplicationMylistTest {
         group.shortName = "TestGroup";
         when(AppContext.cache.parseFileWithPersistence(any(), any(Job.class))).thenAnswer(invocation -> {
             Job job = invocation.getArgument(1);
+            int fileId = ids.computeIfAbsent(job.ed2kHash, ignored -> 4242 + ids.size());
+            AniDBFile anidbFile = new AniDBFile(fileId);
+            anidbFile.setFileId(fileId);
+            anidbFile.setMylistEntryId(mylistEntryId);
             job.anidbFile = anidbFile;
             job.anidbFile.setAnime(anime);
             job.anidbFile.setEpisode(episode);
@@ -293,6 +582,31 @@ class CliApplicationMylistTest {
         });
         when(AppContext.databaseManager.update(anyInt(), any(), anyInt())).thenReturn(true);
         return client;
+    }
+
+    /** Makes the database return a complete stored identification for any file the job list loads. */
+    private static void storedIdentification(int mylistEntryId) {
+        storedIdentification(mylistEntryId, true);
+    }
+
+    /**
+     * Like {@link #storedIdentification(int)}; {@code withModifiedTime} false stands for a job stored before the
+     * database kept modification times.
+     */
+    private static void storedIdentification(int mylistEntryId, boolean withModifiedTime) {
+        when(AppContext.databaseManager.getJob(any(Job.class), eq(false))).thenAnswer(invocation -> {
+            Job job = invocation.getArgument(0);
+            job.fileModifiedTime = withModifiedTime ? job.currentFile.lastModified() : 0;
+            AniDBFile file = new AniDBFile(4242);
+            file.setFileId(4242);
+            file.setAnime(new Anime(10));
+            file.setEpisode(new Episode(20));
+            file.setGroup(new Group(30));
+            job.anidbFile = file;
+            job.mylistId = mylistEntryId;
+            job.ed2kHash = "stored-ed2k";
+            return Job.FINISHED;
+        });
     }
 
     private static String[] fileFields() {

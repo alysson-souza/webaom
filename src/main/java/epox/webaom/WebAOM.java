@@ -26,37 +26,94 @@ import epox.swing.layout.WindowLayoutPolicy;
 import epox.swing.layout.WindowLayoutSupport;
 import epox.swing.layout.WindowPlacement;
 import epox.webaom.cli.Cli;
+import epox.webaom.ui.DialogHelper;
+import java.awt.AWTError;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Rectangle;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.util.OptionalInt;
+import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
+import javax.swing.JOptionPane;
 import javax.swing.UIManager;
 import javax.swing.WindowConstants;
 import javax.swing.plaf.FontUIResource;
 
 public class WebAOM {
+    private static final int DESKTOP_START_FAILED = 1;
     private static final Dimension MAIN_WINDOW_MINIMUM_SIZE = new Dimension(800, 648);
     private static final DisplayEnvironment DISPLAY_ENVIRONMENT = DisplayEnvironment.current();
     private static final WindowLayoutPolicy WINDOW_LAYOUT_POLICY = new WindowLayoutPolicy();
+    private static final ApplicationCloser APPLICATION_CLOSER =
+            new ApplicationCloser(() -> AppContext.shutdown(true), OsAppearanceMonitor::stop);
 
     public static void main(String[] args) {
         if (args.length > 0) {
             System.exit(Cli.execute(args));
         }
-        try {
-            configureRendering();
-            launch();
-        } catch (Exception e) {
-            AppContext.dialog("Exception", e.getMessage());
-            e.printStackTrace();
-            System.exit(0);
+        startWithoutArguments(
+                        GraphicsEnvironment.isHeadless(),
+                        Cli::execute,
+                        () -> {
+                            configureRendering();
+                            launch();
+                        },
+                        System.err,
+                        WebAOM::showStartFailureDialog)
+                .ifPresent(System::exit);
+    }
+
+    /**
+     * Starts WebAOM when it was launched without arguments.
+     *
+     * <p>Without a display, for example over SSH on a NAS, there is no desktop app to start, so the CLI help is
+     * printed instead. With a display the desktop app starts; if that fails, one line goes to {@code err} and the
+     * reason is shown in a dialog, since a user who double-clicked the app has no terminal to read.
+     *
+     * @param headless whether no display is available
+     * @param cliHelp prints the CLI help and returns its exit code
+     * @param desktop starts the desktop app
+     * @param err where a start failure is reported
+     * @param failureDialog shows a start failure message to the desktop user
+     * @return the exit code, or empty when the desktop app is running
+     */
+    static OptionalInt startWithoutArguments(
+            boolean headless, IntSupplier cliHelp, Runnable desktop, PrintStream err, Consumer<String> failureDialog) {
+        if (headless) {
+            return OptionalInt.of(cliHelp.getAsInt());
         }
+        try {
+            desktop.run();
+            return OptionalInt.empty();
+        } catch (RuntimeException | AWTError | LinkageError e) {
+            // AWT reports an unreachable window server with AWTError and a JRE without desktop
+            // libraries with UnsatisfiedLinkError, so both count as a failed start.
+            String reason = e.getMessage() == null || e.getMessage().isBlank()
+                    ? e.getClass().getSimpleName()
+                    : e.getMessage();
+            String message = "Could not start WebAOM: " + reason;
+            err.println("Error: " + message);
+            try {
+                failureDialog.accept(message);
+            } catch (RuntimeException | AWTError | LinkageError dialogFailure) {
+                // The display that failed the start can fail the dialog too; the line on err remains.
+            }
+            return OptionalInt.of(DESKTOP_START_FAILED);
+        }
+    }
+
+    private static void showStartFailureDialog(String message) {
+        DialogHelper.showMessageDialog(null, message, "WebAOM", JOptionPane.ERROR_MESSAGE);
     }
 
     static void configureRendering() {
@@ -165,14 +222,24 @@ public class WebAOM {
         frame.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosing(java.awt.event.WindowEvent event) {
-                OsAppearanceMonitor.stop();
-                if (AppContext.shutdown(true)) {
+                if (APPLICATION_CLOSER.close()) {
                     System.exit(0);
                 }
             }
         });
+        routeQuitThroughClose();
         startOsAppearanceMonitor();
         AppContext.gui.startup();
+    }
+
+    /**
+     * Makes quitting from the menu, the Dock or Cmd-Q on macOS save and close as the window's close button does.
+     * Otherwise the JVM exits without closing the window, and the session's settings are lost.
+     */
+    private static void routeQuitThroughClose() {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+            Desktop.getDesktop().setQuitHandler(APPLICATION_CLOSER.quitHandler());
+        }
     }
 
     private static void startOsAppearanceMonitor() {
@@ -186,12 +253,12 @@ public class WebAOM {
     private static FlatLafTheme loadStartupTheme() {
         Options startupOptions = new Options();
         if (!startupOptions.loadFromFile()) {
-            return OsAppearanceMonitor.isOsDarkMode()
+            return OsAppearanceMonitor.wasOsDarkWhenLastChecked()
                     ? FlatLafTheme.getDefaultDarkTheme()
                     : FlatLafTheme.getDefaultLightTheme();
         }
 
-        boolean osDark = OsAppearanceMonitor.isOsDarkMode();
+        boolean osDark = OsAppearanceMonitor.wasOsDarkWhenLastChecked();
         String themeValue = osDark
                 ? startupOptions.getString(Options.STR_THEME_DARK)
                 : startupOptions.getString(Options.STR_THEME_LIGHT);

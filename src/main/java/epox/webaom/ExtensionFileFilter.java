@@ -125,7 +125,8 @@ public class ExtensionFileFilter extends FileFilter implements java.io.FileFilte
     private String getExtension(File file) {
         String name = file.getName();
         int dotIndex = name.lastIndexOf('.');
-        if (dotIndex < 0 || dotIndex == name.length() - 1) {
+        // A leading dot marks a hidden file such as ".profile", not an extension.
+        if (dotIndex <= 0 || dotIndex == name.length() - 1) {
             return null;
         }
         return name.substring(dotIndex + 1).toLowerCase();

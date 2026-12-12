@@ -31,6 +31,23 @@ public class EpisodeProgress {
         this.bitSet = new BitSet(episodeCount);
     }
 
+    /** Returns how many episodes this progress has room for. */
+    public int size() {
+        return episodeCount;
+    }
+
+    /**
+     * Copies this progress into one with room for a different number of episodes.
+     *
+     * @param newEpisodeCount the number of episodes the copy has room for
+     * @return the copy, keeping the status of every episode that still fits
+     */
+    public EpisodeProgress resizedTo(int newEpisodeCount) {
+        EpisodeProgress resized = new EpisodeProgress(newEpisodeCount);
+        resized.bitSet.or(bitSet.get(0, Math.min(episodeCount, newEpisodeCount)));
+        return resized;
+    }
+
     /**
      * Gets the watched status of an episode.
      *
@@ -57,32 +74,6 @@ public class EpisodeProgress {
         }
         bitSet.set(episodeNumber - 1, watched);
         return true;
-    }
-
-    /**
-     * Marks the next unwatched episode as watched (left-to-right),
-     * or unmarks the last watched episode (right-to-left).
-     *
-     * @param shouldSet true to set next unset bit, false to unset last set bit
-     * @return true if a bit was changed
-     */
-    public boolean fill(boolean shouldSet) {
-        if (shouldSet) {
-            int nextClear = bitSet.nextClearBit(0);
-            if (nextClear < episodeCount) {
-                bitSet.set(nextClear);
-                return true;
-            }
-            return false;
-        } else {
-            for (int i = episodeCount - 1; i >= 0; i--) {
-                if (bitSet.get(i)) {
-                    bitSet.clear(i);
-                    return true;
-                }
-            }
-            return false;
-        }
     }
 
     /**

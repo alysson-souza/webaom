@@ -111,6 +111,13 @@ class RuleDocumentTest {
     }
 
     @Test
+    void acceptsAnAssumeValueAfterExtraSpacesAsTheEngineDoes() {
+        RuleDocument document = RuleDocument.parse("[rename]\nDO ASSUME  12\nDO ASSUME SPECIAL  4\n");
+
+        assertEquals(lines("DO ASSUME  12", "DO ASSUME SPECIAL  4"), document.renameRules());
+    }
+
+    @Test
     void acceptsValidParameterizedOperations() {
         RuleDocument document = RuleDocument.parse("[rename]\n"
                 + "DO ASSUME SPECIAL 12\n"
@@ -125,6 +132,66 @@ class RuleDocumentTest {
                         "DO SET 'TRUNCATE<80,...>'",
                         "DO ADD 'x' WEIGHT 1.5:200"),
                 document.renameRules());
+    }
+
+    @Test
+    void acceptsConditionsWhoseUpperCaseIsLonger() {
+        String rules = lines("IF A(!Straßeßßßßßß) DO SET 'x'", "IF A(ß) DO ADD 'y'");
+
+        assertEquals(rules, RuleDocument.parse("[rename]\n" + rules + "\n").renameRules());
+    }
+
+    @Test
+    void rejectsAMalformedConditionWhoseUpperCaseIsLonger() {
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nIF A(ßßß DO ADD 'x'\n"));
+
+        assertTrue(exception.getMessage().contains("missing closing parenthesis"), exception.getMessage());
+    }
+
+    @Test
+    void acceptsTrailingCommentsAfterEveryOperation() {
+        String rules = lines(
+                "IF A(Naruto) DO FAIL // Skip Naruto files",
+                "ELSE IF A(Bleach) DO FINISH // stop here",
+                "ELSE DO FINISH '-done' // finish with a suffix",
+                "DO ASSUME 26 // series length",
+                "DO ASSUME SPECIAL 4 // specials",
+                "DO SET 'x' // don't change",
+                "DO ADD 'y' WEIGHT 1.5:200 // weighted",
+                "DO RETURN 'z' // returned",
+                "DO TRUNCATE<200,...> // keep it short");
+
+        RuleDocument document = RuleDocument.parse("[rename]\n" + rules + "\n");
+
+        assertEquals(rules, document.renameRules());
+    }
+
+    @Test
+    void rejectsTheConfigurationSectionSeparatorButNoOtherControlCharacter() {
+        IllegalArgumentException separator =
+                assertThrows(IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO ADD 'a\u0002b'\n"));
+
+        assertTrue(
+                separator.getMessage().contains("line 2, column 10: control character U+0002"), separator.getMessage());
+        assertEquals(
+                "DO ADD 'a\u0001b'",
+                RuleDocument.parse("[rename]\nDO ADD 'a\u0001b'\n").renameRules());
+    }
+
+    @Test
+    void stillRejectsInvalidOperationsFollowedByComments() {
+        IllegalArgumentException assume = assertThrows(
+                IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO ASSUME nope // comment\n"));
+        IllegalArgumentException unknown = assertThrows(
+                IllegalArgumentException.class, () -> RuleDocument.parse("[rename]\nDO SKIP // comment\n"));
+        IllegalArgumentException weight = assertThrows(
+                IllegalArgumentException.class,
+                () -> RuleDocument.parse("[rename]\nDO ADD 'x' WEIGHT 1.5 // comment\n"));
+
+        assertTrue(assume.getMessage().contains("invalid ASSUME value"));
+        assertTrue(unknown.getMessage().contains("unsupported operation"));
+        assertTrue(weight.getMessage().contains("invalid WEIGHT value"));
     }
 
     @Test

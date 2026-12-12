@@ -492,6 +492,30 @@ class MainPanelBehaviorTest {
     }
 
     @Test
+    void credentialsSavedWithTheLegacyKeyAreSavedAgainWithTheNewKeyOnLoad() throws Exception {
+        Path config = tempDir.resolve("config");
+        Options stored = new Options(config);
+        stored.setBoolean(Options.BOOL_STORE_PASSWORD, true);
+        stored.setString(Options.STR_USERNAME, epox.util.LegacyUserPassEncoding.encode("alice", "secret", null));
+        assertTrue(stored.saveToFileUnchecked());
+        Options options = new Options(config);
+        assertTrue(options.loadFromFileQuietly());
+        try {
+            panel.loadOptions(options);
+
+            assertEquals("secret", AppContext.userPass.password);
+            Options reloaded = new Options(config);
+            assertTrue(reloaded.loadFromFileQuietly());
+            epox.util.UserPass resaved = new epox.util.UserPass(null, null, null);
+            resaved.set(reloaded.getString(Options.STR_USERNAME));
+            assertEquals("secret", resaved.password);
+            assertFalse(resaved.decodedWithLegacyKey());
+        } finally {
+            AppContext.userPass.clear();
+        }
+    }
+
+    @Test
     void actionAndChangeHandlersUpdateExtensionsFiltersTitlesAndDatabaseState() throws Exception {
         JTextField extensionField = privateField(panel, "newExtensionTextField", JTextField.class);
         extensionField.setText("customvideo");
@@ -660,8 +684,20 @@ class MainPanelBehaviorTest {
         assertFalse(panel.isNetworkIoOk());
         assertTrue(buttons[4].isEnabled());
 
-        panel.handleFatalError(true);
-        fire(panel.unfreezeTimer);
+        runtime.credentialsAvailable = true;
+        SwingUtilities.invokeAndWait(() -> {
+            buttons[4].doClick();
+            panel.setNetworkIoEnabled(true);
+            panel.kill();
+            panel.handleFatalError(true);
+            panel.setNetworkIoEnabled(false);
+            panel.networkIoThread = null;
+            assertFalse(buttons[4].isEnabled());
+            fire(panel.unfreezeTimer);
+            assertEquals("Login", buttons[4].getText());
+            buttons[4].doClick();
+        });
+        assertEquals(List.of("NetIO", "NetIO"), runtime.threadNames);
         assertFalse(panel.unfreezeTimer.isRunning());
         fire(panel.progressTimer);
         fire(panel.guiUpdateTimer);
@@ -690,6 +726,7 @@ class MainPanelBehaviorTest {
     private static final class RecordingRuntime implements MainPanelRuntime {
         private final List<String> threadNames = new ArrayList<>();
         private final List<String> openedUrls = new ArrayList<>();
+        private boolean credentialsAvailable;
 
         @Override
         public Timer createTimer(int delayMs, ActionListener listener) {
@@ -704,7 +741,7 @@ class MainPanelBehaviorTest {
 
         @Override
         public boolean requestCredentials() {
-            return false;
+            return credentialsAvailable;
         }
 
         @Override

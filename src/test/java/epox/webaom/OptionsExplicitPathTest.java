@@ -44,8 +44,80 @@ class OptionsExplicitPathTest {
         assertEquals("api.anidb.net", loaded.getString(Options.STR_HOST_URL));
         assertEquals(9000, loaded.getInteger(Options.INT_REMOTE_PORT));
         try (var files = Files.list(temporaryDirectory)) {
-            assertEquals(1, files.count());
+            // The config and the lock that serializes saves; no temporary file is left behind.
+            assertEquals(
+                    java.util.Set.of("x", "x.lock"),
+                    files.map(file -> file.getFileName().toString()).collect(java.util.stream.Collectors.toSet()));
         }
+    }
+
+    @Test
+    void savingWritesOnlyTheKeysThisProcessChanged() throws Exception {
+        Path path = temporaryDirectory.resolve("config");
+        Options initial = new Options(path);
+        initial.setString(Options.STR_HOST_URL, "old.example");
+        initial.setString(Options.STR_USERNAME, "old-user");
+        assertTrue(initial.saveToFileUnchecked());
+        Options rulesEditor = new Options(path);
+        assertTrue(rulesEditor.loadFromFileQuietly());
+        Options login = new Options(path);
+        assertTrue(login.loadFromFileQuietly());
+
+        login.setString(Options.STR_USERNAME, "new-user");
+        assertTrue(login.saveToFileUnchecked());
+        rulesEditor.setString(Options.STR_RENAME_RULES, "DO ADD 'edited'");
+        assertTrue(rulesEditor.saveToFileUnchecked());
+
+        Options loaded = new Options(path);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals("new-user", loaded.getString(Options.STR_USERNAME));
+        assertEquals("DO ADD 'edited'", loaded.getString(Options.STR_RENAME_RULES));
+        assertEquals("old.example", loaded.getString(Options.STR_HOST_URL));
+    }
+
+    @Test
+    void aKeyChangedHereAndElsewhereIsNotSavedWhenConflictsMustBeKept() throws Exception {
+        Path path = temporaryDirectory.resolve("config");
+        Options initial = new Options(path);
+        initial.setString(Options.STR_RENAME_RULES, "DO ADD 'original'");
+        assertTrue(initial.saveToFileUnchecked());
+        Options here = new Options(path);
+        assertTrue(here.loadFromFileQuietly());
+        Options elsewhere = new Options(path);
+        assertTrue(elsewhere.loadFromFileQuietly());
+        elsewhere.setString(Options.STR_RENAME_RULES, "DO ADD 'elsewhere'");
+        assertTrue(elsewhere.saveToFileUnchecked());
+
+        here.setString(Options.STR_RENAME_RULES, "DO ADD 'here'");
+        here.setString(Options.STR_HOST_URL, "new.example");
+
+        assertEquals(Options.SaveResult.CONFLICT, here.saveToFileUncheckedUnlessConflicting());
+        Options loaded = new Options(path);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals("DO ADD 'elsewhere'", loaded.getString(Options.STR_RENAME_RULES));
+        assertEquals("", loaded.getString(Options.STR_HOST_URL));
+    }
+
+    @Test
+    void aChangeElsewhereToAKeyThisProcessLeftAloneIsNoConflict() throws Exception {
+        Path path = temporaryDirectory.resolve("config");
+        assertTrue(new Options(path).saveToFileUnchecked());
+        Options here = new Options(path);
+        assertTrue(here.loadFromFileQuietly());
+        Options elsewhere = new Options(path);
+        assertTrue(elsewhere.loadFromFileQuietly());
+        elsewhere.setBoolean(Options.BOOL_STORE_PASSWORD, true);
+        elsewhere.setString(Options.STR_USERNAME, "someone");
+        assertTrue(elsewhere.saveToFileUnchecked());
+
+        here.setInteger(Options.INT_DATAGRAM_DELAY, 6);
+
+        assertEquals(Options.SaveResult.SAVED, here.saveToFileUncheckedUnlessConflicting());
+        Options loaded = new Options(path);
+        assertTrue(loaded.loadFromFileQuietly());
+        assertEquals(6, loaded.getInteger(Options.INT_DATAGRAM_DELAY));
+        assertTrue(loaded.getBoolean(Options.BOOL_STORE_PASSWORD));
+        assertEquals("someone", loaded.getString(Options.STR_USERNAME));
     }
 
     @Test

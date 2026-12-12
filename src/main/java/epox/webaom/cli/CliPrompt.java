@@ -29,7 +29,25 @@ final class CliPrompt implements CliInput {
     @FunctionalInterface
     interface Factory {
         CliInput open(CliStyle style) throws CliException;
+
+        /** A prompt whose question goes to stderr, so that stdout carries only results. */
+        default CliInput openOnStderr(CliStyle style) throws CliException {
+            return open(style);
+        }
     }
+
+    /** The process's terminal. */
+    static final Factory SYSTEM = new Factory() {
+        @Override
+        public CliInput open(CliStyle style) throws CliException {
+            return CliPrompt.open(style);
+        }
+
+        @Override
+        public CliInput openOnStderr(CliStyle style) throws CliException {
+            return CliPrompt.open(style, TerminalBuilder.SystemOutput.SysErr);
+        }
+    };
 
     static final class Cancelled extends RuntimeException {
         private final int exitCode;
@@ -54,9 +72,18 @@ final class CliPrompt implements CliInput {
     }
 
     static CliPrompt open(CliStyle style) throws CliException {
+        return open(style, null);
+    }
+
+    /** Opens the terminal, writing prompts to {@code output}, or to JLine's default stream when null. */
+    private static CliPrompt open(CliStyle style, TerminalBuilder.SystemOutput output) throws CliException {
         Terminal terminal = null;
         try {
-            terminal = TerminalBuilder.builder().system(true).dumb(true).build();
+            TerminalBuilder builder = TerminalBuilder.builder().system(true).dumb(true);
+            if (output != null) {
+                builder.systemOutput(output);
+            }
+            terminal = builder.build();
             if (Terminal.TYPE_DUMB.equalsIgnoreCase(terminal.getType())
                     || Terminal.TYPE_DUMB_COLOR.equalsIgnoreCase(terminal.getType())) {
                 terminal.close();

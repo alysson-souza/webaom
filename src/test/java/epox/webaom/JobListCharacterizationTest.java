@@ -19,6 +19,7 @@ package epox.webaom;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,15 +45,18 @@ class JobListCharacterizationTest {
     @TempDir
     Path temporaryDirectory;
 
+    private JobList originalJobs;
     private JobCounter originalJobCounter;
     private DatabaseManager originalDatabaseManager;
     private Cache originalCache;
 
     @BeforeEach
     void installIsolatedDependencies() {
+        originalJobs = AppContext.jobs;
         originalJobCounter = AppContext.jobCounter;
         originalDatabaseManager = AppContext.databaseManager;
         originalCache = AppContext.cache;
+        AppContext.jobs = new JobList();
         AppContext.jobCounter = new JobCounter();
         AppContext.databaseManager = mock(DatabaseManager.class);
         AppContext.cache = mock(Cache.class);
@@ -61,6 +65,7 @@ class JobListCharacterizationTest {
 
     @AfterEach
     void restoreDependencies() {
+        AppContext.jobs = originalJobs;
         AppContext.jobCounter = originalJobCounter;
         AppContext.databaseManager = originalDatabaseManager;
         AppContext.cache = originalCache;
@@ -78,6 +83,35 @@ class JobListCharacterizationTest {
         assertEquals(1, jobs.size());
         assertNull(jobs.add(path.toFile()));
         assertTrue(jobs.toString().contains("HashSet: 1, ArrayList: 1"));
+    }
+
+    @Test
+    void addFileAcceptsANewFileAtThePathAJobWasRenamedAwayFrom() throws Exception {
+        JobList jobs = new JobList();
+        Path original = Files.createFile(temporaryDirectory.resolve("episode.mkv"));
+        Job renamed = jobs.add(original.toFile());
+        Path destination = temporaryDirectory.resolve("Show - 01.mkv");
+        Files.move(original, destination);
+        jobs.addPath(destination.toFile());
+        JobManager.setJobFile(renamed, destination.toFile());
+        Files.createFile(original);
+
+        Job added = jobs.add(original.toFile());
+
+        assertNotNull(added);
+        assertEquals(original.toFile(), added.getFile());
+    }
+
+    @Test
+    void addFileRejectsTheDestinationOfAPendingMove() throws Exception {
+        JobList jobs = new JobList();
+        Job moving = jobs.add(
+                Files.createFile(temporaryDirectory.resolve("moving.mkv")).toFile());
+        Path destination = Files.createFile(temporaryDirectory.resolve("moved.mkv"));
+        moving.targetFile = destination.toFile();
+        jobs.addPath(destination.toFile());
+
+        assertNull(jobs.add(destination.toFile()));
     }
 
     @Test
@@ -189,7 +223,7 @@ class JobListCharacterizationTest {
     }
 
     @Test
-    void remLeavesTheRemovedJobInItsWorkQueue() throws Exception {
+    void remAlsoRemovesTheJobFromItsWorkQueue() throws Exception {
         JobList jobs = new JobList();
         Job job = normalJob("legacy-rem.mkv", Job.HASHWAIT);
         jobs.add(job);
@@ -197,8 +231,7 @@ class JobListCharacterizationTest {
 
         assertSame(job, jobs.rem(0));
 
-        // TODO: Review whether the legacy rem API should also remove stale queue entries.
-        assertSame(job, jobs.getJobDio());
+        assertNull(jobs.getJobDio());
         assertFalse(jobs.has(job.getFile()));
     }
 

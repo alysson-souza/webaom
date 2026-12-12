@@ -197,6 +197,7 @@ public class MiscOptionsPanel extends JPanel {
         for (int i = 1; i < hashCheckBoxes.length; i++) {
             hashCheckBoxes[i].setEnabled(enabled);
         }
+        super.setEnabled(enabled);
     }
 
     public void saveToOptions(Options options) {

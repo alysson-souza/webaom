@@ -30,6 +30,7 @@ import java.nio.file.Paths;
 public final class PlatformPaths {
     private static final String DEV_MODE_PROPERTY = "webaom.dev";
     private static final String DEV_MODE_ENV = "WEBAOM_DEV";
+    private static final String CACHE_DIRECTORY_PROPERTY = "webaom.cache.dir";
     private static final String DEFAULT_APP_NAME = "webaom";
     private static final String DEVELOPMENT_APP_NAME = "webaom-dev";
 
@@ -146,6 +147,43 @@ public final class PlatformPaths {
         }
         // Fallback for unknown platforms
         return new File(USER_HOME, "." + appName).getAbsolutePath();
+    }
+
+    /**
+     * Get the per-user cache directory, which holds the AniDB session lock. It is the same for development and
+     * release builds, and for every configuration, so that only one WebAOM process per OS user talks to AniDB.
+     * The {@code webaom.cache.dir} system property overrides it (tests use it to keep the user's lock alone).
+     *
+     * <p>
+     * macOS: ~/Library/Caches/webaom/ Linux: $XDG_CACHE_HOME/webaom/ (default: ~/.cache/webaom/) Windows:
+     * %LOCALAPPDATA%\webaom\cache\ Other: ~/.webaom/cache/
+     *
+     * @return the cache directory path
+     */
+    public static String getCacheDirectory() {
+        String override = System.getProperty(CACHE_DIRECTORY_PROPERTY);
+        if (override != null && !override.isBlank()) {
+            return new File(override).getAbsolutePath();
+        }
+        String appName = DEFAULT_APP_NAME;
+        if (IS_MAC) {
+            return new File(USER_HOME, "Library/Caches/" + appName).getAbsolutePath();
+        } else if (IS_WINDOWS) {
+            String localAppData = System.getenv("LOCALAPPDATA");
+            if (localAppData == null || localAppData.isEmpty()) {
+                localAppData = System.getenv("APPDATA");
+            }
+            if (localAppData != null && !localAppData.isEmpty()) {
+                return new File(localAppData, appName + "/cache").getAbsolutePath();
+            }
+        } else if (IS_LINUX) {
+            String xdgCacheHome = System.getenv("XDG_CACHE_HOME");
+            if (xdgCacheHome != null && !xdgCacheHome.isEmpty()) {
+                return new File(xdgCacheHome, appName).getAbsolutePath();
+            }
+            return new File(USER_HOME, ".cache/" + appName).getAbsolutePath();
+        }
+        return new File(USER_HOME, "." + appName + "/cache").getAbsolutePath();
     }
 
     static String getApplicationName() {

@@ -529,12 +529,14 @@ public class MainPanel extends JPanel
     }
 
     public void setNetworkIoEnabled(boolean enabled) {
+        // A temporary lockout disables the button, but the worker still disconnected.
+        if (!enabled) {
+            isNetworkIoRunning = false;
+            toolbarButtons[BUTTON_CONNECTION].setText(LABEL_NETWORK_IO_ENABLE);
+        }
         if (!isKilled()) {
             if (enabled) {
                 toolbarButtons[BUTTON_CONNECTION].setText(LABEL_NETWORK_IO_DISABLE);
-            } else {
-                toolbarButtons[BUTTON_CONNECTION].setText(LABEL_NETWORK_IO_ENABLE);
-                isNetworkIoRunning = false;
             }
             toolbarButtons[BUTTON_CONNECTION].setEnabled(true);
         }
@@ -575,11 +577,11 @@ public class MainPanel extends JPanel
     }
 
     public int getRemotePort() {
-        return Integer.parseInt(connectionOptionsPanel.remotePortTextField.getText());
+        return connectionOptionsPanel.getRemotePort();
     }
 
     public int getLocalPort() {
-        return Integer.parseInt(connectionOptionsPanel.localPortTextField.getText());
+        return connectionOptionsPanel.getLocalPort();
     }
 
     ///////////////////////////// IMPLEMENTATIONS////////////////////////////////
@@ -921,6 +923,7 @@ public class MainPanel extends JPanel
             autoAddToMylistCheckbox.setSelected(options.getBoolean(Options.BOOL_ADD_FILE));
             altViewPanel.getLoadAllJobsCheckbox().setSelected(options.getBoolean(Options.BOOL_LOAD_ALL_JOBS));
             AppContext.userPass.set(options.getString(Options.STR_USERNAME));
+            AppContext.storeLegacyLoginAgain(options);
             mylistOptionsPanel.loadFromOptions(options);
             AppContext.fileHandler.loadOptions(options);
             connectionOptionsPanel.loadOptions(options);
@@ -1280,7 +1283,17 @@ public class MainPanel extends JPanel
             if (connectionString == null || connectionString.isEmpty()) {
                 connectionString = epox.webaom.db.DatabaseManagerFactory.getEmbeddedConnectionString();
             }
-            AppContext.databaseManager = epox.webaom.db.DatabaseManagerFactory.create(connectionString);
+            epox.webaom.db.DatabaseManager manager = epox.webaom.db.DatabaseManagerFactory.create(connectionString);
+            if (manager == null) {
+                // The address can carry a password, so name only the supported types.
+                println(HyperlinkBuilder.formatAsError("Unsupported database address. WebAOM supports "
+                        + "jdbc:sqlite:, jdbc:postgresql: and jdbc:mysql: addresses."));
+                databasePathField.setEnabled(true);
+                workerThread = null;
+                guiUpdateTimer.start();
+                return;
+            }
+            AppContext.databaseManager = manager;
 
             // Set load all jobs based on checkbox
             boolean loadCompleted = altViewPanel.getLoadAllJobsCheckbox().isSelected();

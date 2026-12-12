@@ -100,13 +100,18 @@ public class ReplacementRule implements Serializable {
     }
 
     /**
-     * Decodes an encoded string into a list of DSData rules.
+     * Decodes an encoded string into a list of DSData rules. A trailing source without a destination, as left by a
+     * truncated settings file, is skipped.
      */
     public static void decode(List<ReplacementRule> rulesList, String encodedString) {
         rulesList.clear();
         StringTokenizer tokenizer = new StringTokenizer(encodedString, Options.FIELD_SEPARATOR);
         while (tokenizer.hasMoreTokens()) {
-            rulesList.add(parse(tokenizer.nextToken(), tokenizer.nextToken()));
+            String source = tokenizer.nextToken();
+            if (!tokenizer.hasMoreTokens()) {
+                break;
+            }
+            rulesList.add(parse(source, tokenizer.nextToken()));
         }
     }
 

@@ -76,10 +76,11 @@ public class JobCounter {
             } else if (AppContext.bitcmp(status, Job.D_NIO)) {
                 categoryIndex = INDEX_NETWORK_IO;
             }
+        } else if (AppContext.bitcmp(status, Job.FAILED) || AppContext.bitcmp(status, Job.UNKNOWN)) {
+            // Before the finished check: UNKNOWN carries every FINISHED bit.
+            categoryIndex = INDEX_ERROR;
         } else if (AppContext.bitcmp(health, Job.H_NORMAL) && AppContext.bitcmp(status, Job.FINISHED)) {
             categoryIndex = INDEX_FINISHED;
-        } else if (AppContext.bitcmp(status, Job.FAILED) || AppContext.bitcmp(status, Job.UNKNOWN)) {
-            categoryIndex = INDEX_ERROR;
         }
         if (increment) {
             statusCounts[categoryIndex]++;

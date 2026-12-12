@@ -20,10 +20,9 @@
  */
 package epox.util;
 
-import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.text.DateFormat;
 import java.text.DecimalFormat;
 import java.util.Date;
@@ -224,6 +223,13 @@ public final class StringUtilities {
         for (int index = 0; index < length; index++) {
             currentChar = source.charAt(index);
             if (currentChar == '&' && index < (length - 2)) {
+                if (inNumericRef) {
+                    // A new reference ends the unterminated one, which stays as text.
+                    inNumericRef = false;
+                    result.append('&');
+                    result.append('#');
+                    result.append(numericCode);
+                }
                 if (source.charAt(index + 1) == '#') {
                     inNumericRef = true;
                     index++;
@@ -259,6 +265,11 @@ public final class StringUtilities {
                 result.append(currentChar);
             }
         }
+        if (inNumericRef) { // text ended before the reference's ';'
+            result.append('&');
+            result.append('#');
+            result.append(numericCode);
+        }
         return result.toString();
     }
 
@@ -293,22 +304,10 @@ public final class StringUtilities {
             if (file.length() > 1024 * 1024) {
                 return null;
             }
-            byte[] buffer = new byte[(int) file.length()];
-            try (FileInputStream fileInputStream = new FileInputStream(file);
-                    BufferedInputStream inputStream = new BufferedInputStream(fileInputStream, (int) file.length())) {
-                int totalBytesRead = 0;
-                int bytesRead;
-                while (totalBytesRead < buffer.length
-                        && (bytesRead = inputStream.read(buffer, totalBytesRead, buffer.length - totalBytesRead))
-                                != -1) {
-                    totalBytesRead += bytesRead;
-                }
-            }
-            return new String(buffer);
+            return new String(Files.readAllBytes(file.toPath()));
         } catch (IOException ex) {
-            // Silently fail and return null
+            return null;
         }
-        return null;
     }
 
     /**

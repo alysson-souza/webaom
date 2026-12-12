@@ -98,9 +98,16 @@ public class Anime extends AniDBEntity {
         primarySortColumn = column;
     }
 
+    /**
+     * Sizes the episode progress to the declared episode count, or to the latest known episode while the total is
+     * unknown. Called again after AniDB reports new counts, so an ongoing series has room for its new episodes.
+     */
     public void init() {
+        int size = episodeCount > 0 ? episodeCount : latestEpisode;
         if (episodeProgress == null) {
-            episodeProgress = new EpisodeProgress(episodeCount > 0 ? episodeCount : latestEpisode);
+            episodeProgress = new EpisodeProgress(size);
+        } else if (episodeProgress.size() != size) {
+            episodeProgress = episodeProgress.resizedTo(size);
         }
     }
 
@@ -124,20 +131,17 @@ public class Anime extends AniDBEntity {
                 + S + englishTitle + S + categories + S + endYear;
     }
 
-    private void setOrFill(int episodeNumber, boolean value) {
-        if (!episodeProgress.set(episodeNumber, value)) {
-            if (episodeNumber > (episodeCount > 0 ? episodeCount : latestEpisode)) {
-                if (!episodeProgress.fill(value)) {
-                    warn("@ Completion " + (value ? "over" : "under") + "flow: " + this + " [" + type + "] epno="
-                            + episodeNumber);
-                }
-            }
+    private void setEpisode(int episodeNumber, boolean value) {
+        if (!episodeProgress.set(episodeNumber, value)
+                && episodeNumber > (episodeCount > 0 ? episodeCount : latestEpisode)) {
+            // An episode beyond the known count has no slot; marking another episode instead would misreport progress.
+            warn("@ Episode beyond the episode count: " + this + " [" + type + "] epno=" + episodeNumber);
         }
     }
 
     private static void warn(String message) {
         if (epox.webaom.AppContext.gui != null) {
-            epox.webaom.AppContext.gui.println(message);
+            epox.webaom.AppContext.gui.println(epox.webaom.HyperlinkBuilder.escapeHtml(message));
         } else {
             System.err.println(message);
         }
@@ -154,7 +158,7 @@ public class Anime extends AniDBEntity {
     public void registerEpisode(Episode episode, boolean watched) {
         if (Character.isDigit(episode.num.charAt(0))) {
             try {
-                setOrFill(Integer.parseInt(episode.num), watched);
+                setEpisode(Integer.parseInt(episode.num), watched);
             } catch (NumberFormatException ex) {
                 String[] commaParts = episode.num.split(",");
                 for (int i = 0; i < commaParts.length; i++) {
@@ -162,11 +166,11 @@ public class Anime extends AniDBEntity {
                     switch (rangeParts.length) {
                         case 2:
                             for (int j = Integer.parseInt(rangeParts[0]); j <= Integer.parseInt(rangeParts[1]); j++) {
-                                setOrFill(j, watched);
+                                setEpisode(j, watched);
                             }
                             break;
                         case 1:
-                            setOrFill(Integer.parseInt(rangeParts[0]), watched);
+                            setEpisode(Integer.parseInt(rangeParts[0]), watched);
                             break;
                         default:
                             warn("@ Anime.registerEpisode: Unexpected epno format!");
@@ -198,15 +202,20 @@ public class Anime extends AniDBEntity {
 
     /** Updates the completion percentage based on episode progress. */
     public void updateCompletionPercent() {
-        int maxEpisodes = episodeCount;
-        if (maxEpisodes == 0) {
-            maxEpisodes = -latestEpisode;
-        }
-        if (maxEpisodes == 0) {
-            completionPercent = 0;
-        } else {
-            completionPercent = (episodeProgress.countSetBits() * 100) / maxEpisodes;
-        }
+        completionPercent = percentOfEpisodes(episodeProgress.countSetBits());
+    }
+
+    /**
+     * Expresses an episode count as a percentage of the declared episode count, or of the latest known episode while
+     * the total is unknown.
+     *
+     * @param episodes
+     *            the number of episodes to express
+     * @return the percentage, or 0 when neither count is known
+     */
+    int percentOfEpisodes(int episodes) {
+        int maxEpisodes = episodeCount > 0 ? episodeCount : latestEpisode;
+        return maxEpisodes > 0 ? (episodes * 100) / maxEpisodes : 0;
     }
 
     public int getCompletionPercent() {

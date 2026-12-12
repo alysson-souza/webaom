@@ -18,17 +18,24 @@ package epox.webaom.db;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import epox.webaom.data.Group;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class SQLiteDatabaseManagerMigrationTest {
@@ -36,26 +43,33 @@ class SQLiteDatabaseManagerMigrationTest {
     Path tempDir;
 
     @Test
-    void initialize_existingV6Database_migratesToV8AndBackfillsVisibility() throws Exception {
+    void initialize_existingV6Database_migratesToV9AndBackfillsVisibility() throws Exception {
         Path dbPath = tempDir.resolve("migrate-v6.sqlite");
         createLegacyV6Database(dbPath);
 
         SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+        List<Integer> notices = new ArrayList<>();
+        manager.setSchemaUpgradeNotice(() -> notices.add(manager.getStoredSchemaVersion()));
         assertTrue(manager.initialize("jdbc:sqlite:" + dbPath));
         manager.shutdown();
+        assertEquals(List.of(6), notices);
+        assertTrue(manager.initialize("jdbc:sqlite:" + dbPath));
+        manager.shutdown();
+        assertEquals(List.of(6), notices, "an up-to-date database needs no upgrade notice");
 
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                 Statement statement = connection.createStatement()) {
             try (ResultSet rs = statement.executeQuery("select ver from vtb")) {
                 assertTrue(rs.next());
-                assertEquals(8, rs.getInt(1));
+                assertEquals(9, rs.getInt(1));
             }
             try (ResultSet rs = statement.executeQuery(
-                    "select jobs_visible, alt_visible, remote_uri from jtb where ed2k='hash-v6'")) {
+                    "select jobs_visible, alt_visible, remote_uri, mtime from jtb where ed2k='hash-v6'")) {
                 assertTrue(rs.next());
                 assertEquals(1, rs.getInt(1));
                 assertEquals(1, rs.getInt(2));
                 assertNull(rs.getString(3));
+                assertNull(rs.getObject(4), "A job stored before v9 has no modification time");
             }
         }
     }
@@ -105,7 +119,7 @@ class SQLiteDatabaseManagerMigrationTest {
                 Statement statement = connection.createStatement();
                 ResultSet rs = statement.executeQuery("select ver from vtb")) {
             assertTrue(rs.next());
-            assertEquals(8, rs.getInt(1));
+            assertEquals(9, rs.getInt(1));
         }
     }
 
@@ -129,18 +143,18 @@ class SQLiteDatabaseManagerMigrationTest {
     @Test
     void initialize_existingFutureVersionDatabase_rejectsInitializationAndWarns() throws Exception {
         Path dbPath = tempDir.resolve("future-version.sqlite");
-        createFutureVersionDatabase(dbPath, 9);
+        createFutureVersionDatabase(dbPath, 10);
 
         CapturingSQLiteDatabaseManager manager = new CapturingSQLiteDatabaseManager();
         assertFalse(manager.initialize("jdbc:sqlite:" + dbPath));
-        assertEquals(9, manager.warnedDetectedVersion);
-        assertEquals(8, manager.warnedSupportedVersion);
+        assertEquals(10, manager.warnedDetectedVersion);
+        assertEquals(9, manager.warnedSupportedVersion);
 
         try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
                 Statement statement = connection.createStatement();
                 ResultSet rs = statement.executeQuery("select ver from vtb")) {
             assertTrue(rs.next());
-            assertEquals(9, rs.getInt(1));
+            assertEquals(10, rs.getInt(1));
         }
     }
 
@@ -166,6 +180,250 @@ class SQLiteDatabaseManagerMigrationTest {
                 ResultSet rs = statement.executeQuery("select ver from vtb")) {
             assertTrue(rs.next());
             assertEquals(6, rs.getInt(1), "A failed migration must leave the recorded version untouched");
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_olderDatabase_reportsBothVersionsAndChangesNothing() throws Exception {
+        Path dbPath = tempDir.resolve("read-v6.sqlite");
+        createLegacyV6Database(dbPath);
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+        assertTrue(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertTrue(manager.isConnected());
+        assertEquals(6, manager.getStoredSchemaVersion());
+        assertEquals(9, manager.getSupportedSchemaVersion());
+        assertFalse(manager.update(0, new Group(5), DatabaseManager.INDEX_GROUP));
+        manager.shutdown();
+
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement()) {
+            try (ResultSet rs = statement.executeQuery("select ver from vtb")) {
+                assertTrue(rs.next());
+                assertEquals(6, rs.getInt(1));
+            }
+            try (ResultSet rs = statement.executeQuery("select count(*) from gtb")) {
+                assertTrue(rs.next());
+                assertEquals(0, rs.getInt(1));
+            }
+            try (ResultSet rs = statement.executeQuery("PRAGMA table_info('jtb')")) {
+                while (rs.next()) {
+                    assertFalse(rs.getString("name").equals("jobs_visible"), "jtb was migrated");
+                }
+            }
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_preV4Database_refusesAsAnUpgradeWithoutConsent() throws Exception {
+        Path dbPath = tempDir.resolve("read-pre-v4.sqlite");
+        createPreV4Database(dbPath);
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+        manager.setLegacySchemaUpgradeConfirmationSource(() -> true);
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertTrue(manager.isLegacySchemaUpgradeDeclined());
+        assertEquals(3, manager.getStoredSchemaVersion());
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement();
+                ResultSet rs = statement.executeQuery("select ver from vtb")) {
+            assertTrue(rs.next());
+            assertEquals(3, rs.getInt(1));
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_futureDatabase_refusesAndWarns() throws Exception {
+        Path dbPath = tempDir.resolve("read-future.sqlite");
+        createFutureVersionDatabase(dbPath, 10);
+
+        CapturingSQLiteDatabaseManager manager = new CapturingSQLiteDatabaseManager();
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertTrue(manager.hasUnsupportedFutureSchema());
+        assertEquals(10, manager.warnedDetectedVersion);
+    }
+
+    @Test
+    void initializeWithoutMigrating_databaseWithoutSchema_opensNothingAndCreatesNoSchema() throws Exception {
+        Path dbPath = tempDir.resolve("read-empty.sqlite");
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("CREATE TABLE unrelated (id INTEGER)");
+        }
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+        assertTrue(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertFalse(manager.isConnected());
+        assertEquals(DatabaseManager.NO_SCHEMA, manager.getStoredSchemaVersion());
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement();
+                ResultSet rs = statement.executeQuery("select count(*) from sqlite_master where name='vtb'")) {
+            assertTrue(rs.next());
+            assertEquals(0, rs.getInt(1));
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_fileThatIsNoDatabase_failsWithTheReasonInsteadOfReadingAsEmpty() throws Exception {
+        Path dbPath =
+                Files.writeString(tempDir.resolve("notes.sqlite"), "these are notes, not a database\n".repeat(200));
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertFalse(manager.isConnected());
+        assertNotNull(manager.getSchemaFailureDetail());
+        assertTrue(manager.getSchemaFailureDetail().contains("not a database"), manager.getSchemaFailureDetail());
+    }
+
+    @Test
+    void initializeWithoutMigrating_databaseLockedByAnotherConnection_failsInsteadOfReadingAsEmpty() throws Exception {
+        Path dbPath = tempDir.resolve("locked.sqlite");
+        createFutureVersionDatabase(dbPath, 9);
+        try (Connection holder = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = holder.createStatement()) {
+            statement.execute("BEGIN EXCLUSIVE");
+            statement.executeUpdate("UPDATE vtb SET ver=9");
+
+            SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+            assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+            assertNotNull(manager.getSchemaFailureDetail());
+            statement.execute("ROLLBACK");
+        }
+    }
+
+    @Test
+    void initializeWithoutMigrating_versionTableWithoutItsRow_failsInsteadOfReadingAsEmpty() throws Exception {
+        Path dbPath = tempDir.resolve("no-version.sqlite");
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath);
+                Statement statement = connection.createStatement()) {
+            statement.executeUpdate("CREATE TABLE vtb (ver INTEGER NOT NULL)");
+            statement.executeUpdate("CREATE TABLE jtb (orig TEXT)");
+            statement.executeUpdate("INSERT INTO jtb VALUES ('/anime/episode.mkv')");
+        }
+
+        SQLiteDatabaseManager manager = new SQLiteDatabaseManager();
+
+        assertFalse(manager.initializeWithoutMigrating("jdbc:sqlite:" + dbPath));
+        assertNotNull(manager.getSchemaFailureDetail());
+        assertTrue(manager.getSchemaFailureDetail().contains("schema version"), manager.getSchemaFailureDetail());
+    }
+
+    @Test
+    void fileUrlWithAnEncodedSpaceNamesTheFileSQLiteOpens() throws Exception {
+        Path dbPath = tempDir.resolve("test library.db");
+        createFutureVersionDatabase(dbPath, 9);
+        String url = "jdbc:sqlite:" + dbPath.toUri();
+        assertTrue(url.contains("%20"), url);
+
+        assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
+        assertEquals(dbPath.toAbsolutePath().normalize(), SQLiteDatabaseManager.databaseFile(url));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                ResultSet version = statement.executeQuery("select ver from vtb")) {
+            assertTrue(version.next());
+            assertEquals(9, version.getInt(1));
+        }
+    }
+
+    @Test
+    void fileUrlDecodesEachValidEscapeAndKeepsAStrayPercentSignAsSQLiteDoes() throws Exception {
+        Path dbPath = tempDir.resolve("100% done%.db");
+        createFutureVersionDatabase(dbPath, 9);
+        String url = "jdbc:sqlite:file://" + tempDir.toUri().getRawPath() + "100%25%20done%.db";
+
+        assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
+        assertEquals(dbPath.toAbsolutePath().normalize(), SQLiteDatabaseManager.databaseFile(url));
+        try (Connection connection = DriverManager.getConnection(url);
+                Statement statement = connection.createStatement();
+                ResultSet version = statement.executeQuery("select ver from vtb")) {
+            assertTrue(version.next());
+            assertEquals(9, version.getInt(1));
+        }
+    }
+
+    @Test
+    void databaseFileIsTheFileTheDriverOpensForEachFormOfAddress() throws Exception {
+        String folder = tempDir.toAbsolutePath().toString();
+        List<String> urls = new java.util.ArrayList<>(List.of(
+                "jdbc:sqlite:" + folder + "/setting.db?journal_mode=WAL",
+                "JDBC:SQLITE:" + folder + "/upper.db",
+                "jdbc:sqlite:file:" + tempDir.toUri().getRawPath() + "uri-setting.db?mode=rwc"));
+        if (java.io.File.separatorChar != '\\') {
+            // The driver keeps a '?' in each of these file names, and Windows file names can't contain one.
+            urls.addAll(List.of(
+                    "jdbc:sqlite:" + folder + "/question?.db",
+                    "jdbc:sqlite:" + folder + "/unknown.db?colour=blue",
+                    "jdbc:sqlite:" + folder + "/mixed.db?journal_mode=WAL&colour=blue",
+                    "jdbc:sqlite:" + folder + "/catalog.db?region=eu&edition=tv",
+                    "jdbc:sqlite:" + folder + "/three.db?a=1&journal_mode=WAL&b=2&&c=3",
+                    "jdbc:sqlite:file:" + folder + "/uri?.db"));
+        }
+        for (String url : urls) {
+            Path opened;
+            try (Connection connection = DriverManager.getConnection(url);
+                    Statement statement = connection.createStatement();
+                    ResultSet databases = statement.executeQuery("PRAGMA database_list")) {
+                assertTrue(databases.next());
+                opened = Path.of(databases.getString(3)).toRealPath();
+            } catch (java.sql.SQLException exception) {
+                throw new AssertionError("The driver could not open " + url, exception);
+            }
+
+            assertEquals(opened, SQLiteDatabaseManager.databaseFile(url).toRealPath(), url);
+            assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url), url);
+        }
+    }
+
+    @Test
+    void tildeNamesAFolderCalledTildeAsTheDriverReadsIt() {
+        // The SQLite driver does not expand ~: every one of these opens ./~/webaom.db.
+        Path driverPath = Path.of("~", "webaom.db").toAbsolutePath().normalize();
+
+        assertEquals(driverPath, SQLiteDatabaseManager.databaseFile("jdbc:sqlite:~/webaom.db"));
+        assertEquals(driverPath, SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file:~/webaom.db"));
+        assertEquals(driverPath, SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file:%7E/webaom.db"));
+    }
+
+    @Test
+    void fileUrlWithADriveLetterNamesAnAbsolutePathOutsideWindows() {
+        org.junit.jupiter.api.Assumptions.assumeFalse(
+                java.io.File.separatorChar == '\\', "Windows reads C: as a drive");
+
+        assertEquals(
+                Path.of("/C:/library.db"), SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file:///C:/library.db"));
+    }
+
+    @Test
+    void fileUrlWithAnAuthorityOtherThanLocalhostIsLeftForTheDriverToReject() {
+        String folder = tempDir.toUri().getRawPath();
+        String url = "jdbc:sqlite:file://remotehost" + folder + "absent.db";
+
+        assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile(url));
+        assertNull(SQLiteDatabaseManager.databaseFile(url));
+        assertEquals(
+                tempDir.resolve("present.db").toAbsolutePath().normalize(),
+                SQLiteDatabaseManager.databaseFile("jdbc:sqlite:file://localhost" + folder + "present.db"));
+    }
+
+    @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "the folder is locked with POSIX permissions")
+    void databaseInAFolderThatCannotBeSearchedIsNotTakenForMissing() throws Exception {
+        Path folder = Files.createDirectory(tempDir.resolve("locked"));
+        Path dbPath = folder.resolve("webaom.db");
+        createFutureVersionDatabase(dbPath, 9);
+        try {
+            Files.setPosixFilePermissions(folder, java.util.Set.of());
+            org.junit.jupiter.api.Assumptions.assumeFalse(
+                    Files.isReadable(dbPath), "running as a user who can read any folder");
+
+            assertFalse(SQLiteDatabaseManager.isMissingDatabaseFile("jdbc:sqlite:" + dbPath));
+        } finally {
+            Files.setPosixFilePermissions(folder, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
         }
     }
 

@@ -16,6 +16,7 @@ package epox.util;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -45,6 +46,50 @@ class UserPassTest {
         assertEquals("bob", credentials.username);
         assertNull(credentials.password);
         assertNull(credentials.apiKey);
+        assertFalse(credentials.hasUnreadableStoredSecret());
+
+        credentials.set("carol::");
+        assertNull(credentials.password);
+        assertFalse(credentials.hasUnreadableStoredSecret());
+    }
+
+    @Test
+    void credentialsSurviveAnOsVersionOrLanguageChange() {
+        String previousVersion = System.getProperty("os.version");
+        String previousLanguage = System.getProperty("user.language");
+        String encoded;
+        try {
+            System.setProperty("os.version", "1.0-before-update");
+            System.setProperty("user.language", "xx");
+            encoded = new UserPass("alice", "secret", "api-key").get(true);
+        } finally {
+            System.setProperty("os.version", previousVersion);
+            System.setProperty("user.language", previousLanguage);
+        }
+
+        UserPass decoded = new UserPass(null, null, null);
+        decoded.set(encoded);
+
+        assertEquals("secret", decoded.password);
+        assertEquals("api-key", decoded.apiKey);
+        assertFalse(decoded.decodedWithLegacyKey());
+        assertFalse(decoded.hasUnreadableStoredSecret());
+    }
+
+    @Test
+    void credentialsSavedWithTheLegacyKeyStillDecodeAndAskToBeSavedAgain() throws Exception {
+        UserPass decoded = new UserPass(null, null, null);
+
+        decoded.set(LegacyUserPassEncoding.encode("alice", "secret", "api-key"));
+
+        assertEquals("secret", decoded.password);
+        assertEquals("api-key", decoded.apiKey);
+        assertTrue(decoded.decodedWithLegacyKey());
+        assertFalse(decoded.hasUnreadableStoredSecret());
+        UserPass resaved = new UserPass(null, null, null);
+        resaved.set(decoded.get(true));
+        assertEquals("secret", resaved.password);
+        assertFalse(resaved.decodedWithLegacyKey());
     }
 
     @Test
@@ -56,6 +101,8 @@ class UserPassTest {
         assertEquals("after", credentials.username);
         assertNull(credentials.password);
         assertNull(credentials.apiKey);
+        assertTrue(credentials.hasUnreadableStoredSecret());
+        assertFalse(credentials.decodedWithLegacyKey());
 
         credentials.set(null);
         assertEquals("after", credentials.username);

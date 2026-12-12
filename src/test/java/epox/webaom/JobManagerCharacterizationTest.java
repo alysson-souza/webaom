@@ -19,7 +19,6 @@ package epox.webaom;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -276,15 +275,37 @@ class JobManagerCharacterizationTest {
     }
 
     @Test
-    void siblingMoveWithoutDestinationExtensionThrowsForAnExtensionSibling() throws Exception {
+    void siblingMoveWithoutDestinationExtensionNamesTheSiblingAfterTheWholeDestinationName() throws Exception {
         Path sourceDirectory = Files.createDirectory(temporaryDirectory.resolve("siblings"));
         File source = Files.createFile(sourceDirectory.resolve("episode")).toFile();
         Files.createFile(sourceDirectory.resolve("episode.srt"));
         Path destinationDirectory = Files.createDirectory(temporaryDirectory.resolve("renamed"));
         File destination = destinationDirectory.resolve("renamed").toFile();
 
-        // TODO: Review extension handling when a destination has no dot. Current behavior indexes at -1.
-        assertThrows(StringIndexOutOfBoundsException.class, () -> JobManager.moveSiblingFiles(source, destination));
+        JobManager.moveSiblingFiles(source, destination);
+
+        assertTrue(Files.isRegularFile(destinationDirectory.resolve("renamed.srt")));
+        assertFalse(Files.exists(sourceDirectory.resolve("episode.srt")));
+    }
+
+    @Test
+    void siblingMoveTakesOnlyFilesNamedAfterTheSourceAndKeepsTheirWholeSuffix() throws Exception {
+        Path sourceDirectory = Files.createDirectory(temporaryDirectory.resolve("episodes"));
+        File source = Files.createFile(sourceDirectory.resolve("Show - 1.mkv")).toFile();
+        Files.writeString(sourceDirectory.resolve("Show - 1.srt"), "episode 1");
+        Files.writeString(sourceDirectory.resolve("Show - 1.en.srt"), "episode 1 english");
+        Files.writeString(sourceDirectory.resolve("Show - 10.srt"), "episode 10");
+        Files.writeString(sourceDirectory.resolve("Show - 10.avi"), "episode 10 video");
+        Path destinationDirectory = Files.createDirectory(temporaryDirectory.resolve("series"));
+        File destination = destinationDirectory.resolve("Show S01E01.mkv").toFile();
+
+        JobManager.moveSiblingFiles(source, destination);
+
+        assertEquals("episode 1", Files.readString(destinationDirectory.resolve("Show S01E01.srt")));
+        assertEquals("episode 1 english", Files.readString(destinationDirectory.resolve("Show S01E01.en.srt")));
+        assertFalse(Files.exists(destinationDirectory.resolve("Show S01E01.avi")));
+        assertTrue(Files.exists(sourceDirectory.resolve("Show - 10.srt")));
+        assertTrue(Files.exists(sourceDirectory.resolve("Show - 10.avi")));
     }
 
     private Job normalJob(String name, int status) throws Exception {

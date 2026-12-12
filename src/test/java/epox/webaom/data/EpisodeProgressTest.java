@@ -37,23 +37,6 @@ class EpisodeProgressTest {
     }
 
     @Test
-    void fillAddsFromTheStartAndRemovesFromTheEnd() {
-        EpisodeProgress progress = new EpisodeProgress(2);
-
-        assertTrue(progress.fill(true));
-        assertEquals("10", progress.toString());
-        assertTrue(progress.fill(true));
-        assertEquals("11", progress.toString());
-        assertFalse(progress.fill(true));
-
-        assertTrue(progress.fill(false));
-        assertEquals("10", progress.toString());
-        assertTrue(progress.fill(false));
-        assertEquals("00", progress.toString());
-        assertFalse(progress.fill(false));
-    }
-
-    @Test
     void transitionAndHoleQueriesDescribeTheCurrentPattern() {
         EpisodeProgress progress = new EpisodeProgress(5);
         assertFalse(progress.first());
@@ -76,8 +59,6 @@ class EpisodeProgressTest {
         EpisodeProgress empty = new EpisodeProgress(0);
         assertFalse(empty.first());
         assertFalse(empty.last());
-        assertFalse(empty.fill(true));
-        assertFalse(empty.fill(false));
         assertFalse(empty.hasHole());
         assertEquals(0, empty.switchCount());
         assertEquals("", empty.toString());

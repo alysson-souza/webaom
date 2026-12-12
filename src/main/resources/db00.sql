@@ -57,6 +57,7 @@ CREATE TABLE ftb
     time       timestamp    NOT NULL default CURRENT_TIMESTAMP,
     sublang    varchar(255) NOT NULL,
     dublang    varchar(255) NOT NULL,
+    ext        varchar(16)           DEFAULT '',
     PRIMARY KEY (fid)
 );
 CREATE TABLE utb
@@ -87,12 +88,13 @@ CREATE TABLE jtb
     sha1   varchar(40)           default NULL,
     tth    varchar(39)           default NULL,
     crc32  varchar(8)            default NULL,
-    size   integer      NOT NULL,
+    size   bigint       NOT NULL,
     uid    integer      NOT NULL,
     lid    integer      NOT NULL,
     time   timestamp    NOT NULL default CURRENT_TIMESTAMP,
     avxml  TEXT                  DEFAULT NULL,
     remote_uri TEXT DEFAULT NULL,
+    mtime  bigint  DEFAULT NULL,
     PRIMARY KEY (size, ed2k),
     CONSTRAINT fk_did FOREIGN KEY (did) REFERENCES dtb (did),
     CONSTRAINT fk_fid FOREIGN KEY (fid) REFERENCES ftb (fid),
@@ -107,4 +109,4 @@ VALUES (0, '', '');
 INSERT INTO utb (name)
 VALUES ('default');
 INSERT INTO vtb
-VALUES (8);
+VALUES (9);

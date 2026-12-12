@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -194,14 +193,15 @@ class AniDBFileCharacterizationTest {
     }
 
     @Test
-    void malformedDualLanguageStillFailsDuringPacking() {
+    void packStripsTheDualPrefixWhenTheClosingParenthesisIsMissing() {
         AniDBFile file = new AniDBFile(1);
         file.setDubLanguage("dual (jap/eng");
         file.setVideoCodec("H264");
         file.setAudioCodec("AAC");
 
-        // TODO: Review whether malformed legacy language metadata should disable processing through this exception.
-        assertThrows(StringIndexOutOfBoundsException.class, file::pack);
+        file.pack();
+
+        assertEquals("jap&eng", file.getDubLanguage());
     }
 
     @Test
@@ -236,11 +236,14 @@ class AniDBFileCharacterizationTest {
     }
 
     @Test
-    void missingAnimeMetadataFallsBackToGenericNavigationUrls() {
+    void missingOrUnknownAnimeMetadataFallsBackToGenericNavigationUrls() {
         AniDBFile file = new AniDBFile(31);
         file.setAnimeId(17);
 
-        // TODO: Review the broad exception fallback, which hides missing or malformed anime metadata.
+        assertEquals("https://anidb.net/mylist", file.getMylistUrl());
+        assertEquals("https://anidb.net/anime", file.getYearUrl());
+
+        file.setAnime(anime(17, 0, ""));
         assertEquals("https://anidb.net/mylist", file.getMylistUrl());
         assertEquals("https://anidb.net/anime", file.getYearUrl());
     }

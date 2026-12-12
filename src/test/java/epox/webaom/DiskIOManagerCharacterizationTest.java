@@ -27,10 +27,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import epox.webaom.data.AniDBFile;
 import epox.webaom.db.DatabaseManager;
 import epox.webaom.hash.Ed2kHash;
 import epox.webaom.ui.MainPanel;
 import epox.webaom.ui.MiscOptionsPanel;
+import epox.webaom.ui.actions.jobs.JobActionCommand;
+import epox.webaom.ui.actions.jobs.JobActionController;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -97,6 +100,7 @@ class DiskIOManagerCharacterizationTest {
         assertEquals(Job.IDENTWAIT, job.getStatus());
         assertEquals(1f, job.hashProgress);
         assertEquals(ed2k(content), job.ed2kHash);
+        assertEquals(source.lastModified(), job.fileModifiedTime);
         assertNotNull(job.md5Hash);
         assertNotNull(job.sha1Hash);
         assertNotNull(job.tthHash);
@@ -119,15 +123,14 @@ class DiskIOManagerCharacterizationTest {
     }
 
     @Test
-    void run_missingFileIsReportedAsZeroLengthByCurrentOrdering() {
+    void run_missingFileIsReportedAsNotExisting() {
         File missing = tempDir.resolve("missing.mkv").toFile();
         Job job = queuedMissingJob(missing, Job.HASHWAIT);
 
         new DiskIOManager().run();
 
-        // TODO: Review whether a missing file should report "File does not exist" instead of a size error.
         assertEquals(Job.FAILED, job.getStatus());
-        assertEquals("File size less than 1.", job.errorMessage);
+        assertEquals("File does not exist.", job.errorMessage);
     }
 
     @Test
@@ -135,6 +138,73 @@ class DiskIOManagerCharacterizationTest {
         File source =
                 Files.writeString(tempDir.resolve("interrupt.mkv"), "payload").toFile();
         Job job = queuedJob(source, Job.HASHWAIT);
+        stopDuringHashing();
+
+        new DiskIOManager().run();
+
+        assertEquals(Job.HASHWAIT, job.getStatus());
+        assertEquals(0f, job.hashProgress);
+        assertNull(job.ed2kHash);
+        assertEquals(0, job.fileModifiedTime);
+    }
+
+    @Test
+    void interruptedRehashKeepsThePreviousSizeAndTimestampWithThePreviousHash() throws IOException {
+        Job job = identifiedJob();
+        long previousTime = job.fileModifiedTime;
+        Files.writeString(job.currentFile.toPath(), "new payload");
+        JobActionController.createDefault().executeCommand(JobActionCommand.REHASH, job, null);
+        stopDuringHashing();
+
+        new DiskIOManager().run();
+
+        assertEquals(Job.HASHWAIT, job.getStatus());
+        assertEquals("a448017aaf21d8525fc10ae87aa6729d", job.ed2kHash);
+        assertEquals(3, job.fileSize);
+        assertEquals(previousTime, job.fileModifiedTime);
+    }
+
+    @Test
+    void rehashOfAReplacementQueuesTheNewContentForIdentification() throws IOException {
+        Job job = identifiedJob();
+        Files.writeString(job.currentFile.toPath(), "xyz");
+        JobActionController.createDefault().executeCommand(JobActionCommand.REHASH, job, null);
+
+        new DiskIOManager().run();
+
+        assertEquals(Job.IDENTWAIT, job.getStatus());
+        assertEquals(ed2k("xyz".getBytes(StandardCharsets.UTF_8)), job.ed2kHash);
+        assertEquals(job.currentFile.lastModified(), job.fileModifiedTime);
+        assertNull(job.anidbFile);
+        assertEquals(0, job.mylistId);
+        assertEquals(0, job.fileIdOverride);
+    }
+
+    @Test
+    void rehashOfTheSameContentKeepsItsIdentification() throws IOException {
+        Job job = identifiedJob();
+        JobActionController.createDefault().executeCommand(JobActionCommand.REHASH, job, null);
+
+        new DiskIOManager().run();
+
+        assertEquals(Job.FINISHED, job.getStatus());
+        assertEquals(444, job.anidbFile.getFileId());
+        assertEquals(777, job.mylistId);
+    }
+
+    private Job identifiedJob() throws IOException {
+        File source = Files.writeString(tempDir.resolve("episode.mkv"), "abc").toFile();
+        Job job = queuedJob(source, Job.FINISHED);
+        job.isFresh = false;
+        job.fileModifiedTime = source.lastModified();
+        job.ed2kHash = "a448017aaf21d8525fc10ae87aa6729d";
+        job.anidbFile = new AniDBFile(444);
+        job.fileIdOverride = 444;
+        job.mylistId = 777;
+        return job;
+    }
+
+    private void stopDuringHashing() {
         AtomicBoolean running = new AtomicBoolean(true);
         when(gui.isDiskIoOk()).thenAnswer(invocation -> {
             if (Thread.currentThread().getName().startsWith("HashWorker-")) {
@@ -143,12 +213,6 @@ class DiskIOManagerCharacterizationTest {
             }
             return running.get();
         });
-
-        new DiskIOManager().run();
-
-        assertEquals(Job.HASHWAIT, job.getStatus());
-        assertEquals(0f, job.hashProgress);
-        assertNull(job.ed2kHash);
     }
 
     @Test
@@ -159,6 +223,10 @@ class DiskIOManagerCharacterizationTest {
         File source =
                 Files.write(sourceDirectory.resolve("episode.mkv"), content).toFile();
         Files.writeString(sourceDirectory.resolve("episode.en.srt"), "subtitle");
+        File other = Files.writeString(sourceDirectory.resolve("episode.5.mkv"), "bonus")
+                .toFile();
+        Files.writeString(sourceDirectory.resolve("episode.5.en.srt"), "bonus subtitle");
+        AppContext.jobs.add(new Job(other, Job.HASHWAIT));
         File target = targetDirectory.resolve("renamed.mkv").toFile();
         Job job = queuedJob(source, Job.MOVEWAIT);
         job.targetFile = target;
@@ -170,7 +238,9 @@ class DiskIOManagerCharacterizationTest {
         assertEquals(target, job.currentFile);
         assertNull(job.targetFile);
         assertTrue(target.isFile());
-        assertTrue(targetDirectory.resolve("renamed.srt").toFile().isFile());
+        assertTrue(targetDirectory.resolve("renamed.en.srt").toFile().isFile());
+        assertFalse(Files.exists(targetDirectory.resolve("renamed.5.mkv")));
+        assertFalse(Files.exists(targetDirectory.resolve("renamed.5.en.srt")));
         assertFalse(source.exists());
         verify(gui).println(contains("Renamed sibling"));
     }

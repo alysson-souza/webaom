@@ -27,20 +27,12 @@ import java.sql.Statement;
  */
 public class PostgreSQLDatabaseManager extends DatabaseManager {
 
-    static {
-        try {
-            Class.forName("org.postgresql.Driver");
-        } catch (ClassNotFoundException e) {
-            throw new RuntimeException("PostgreSQL JDBC driver not found", e);
-        }
-    }
-
     /**
      * SQL files for PostgreSQL.
      * Index 0 = schema, Index 1-8 = migrations from version (index-1) to version index.
      */
     private static final String[] SQL_FILES = {
-        "db00.sql", // schema (creates at v8)
+        "db00.sql", // schema (creates at v9)
         "db03.sql", // v0 -> v1
         "db04.sql", // v1 -> v2
         "db05.sql", // v2 -> v3
@@ -49,6 +41,7 @@ public class PostgreSQLDatabaseManager extends DatabaseManager {
         "db08a.sql", // v5 -> v6
         "db09a.sql", // v6 -> v7
         "db10.sql", // v7 -> v8
+        "db11.sql", // v8 -> v9
     };
 
     public PostgreSQLDatabaseManager() {
@@ -68,6 +61,7 @@ public class PostgreSQLDatabaseManager extends DatabaseManager {
 
     @Override
     protected Connection openConnection() throws SQLException {
+        requireExternalDriver("org.postgresql.Driver", "PostgreSQL");
         if (password != null) {
             return DriverManager.getConnection(connectionUrl, username, password);
         }
@@ -81,49 +75,6 @@ public class PostgreSQLDatabaseManager extends DatabaseManager {
             if (rs.next()) {
                 return rs.getInt(1);
             }
-        }
-        return -1;
-    }
-
-    @Override
-    public int getDirectoryId(String path) {
-        if (!isInitialized) {
-            return -1;
-        }
-        if (path == null) {
-            path = "";
-        }
-        try {
-            String escapedPath = escapeString(path);
-            Integer cachedId = directoryIdCache.get(path);
-            if (cachedId != null) {
-                return cachedId;
-            }
-
-            ResultSet rs = query("select did from dtb where name='" + escapedPath + "'", false);
-            if (rs != null && rs.next()) {
-                int directoryId = rs.getInt(1);
-                rs.close();
-                directoryIdCache.put(path, directoryId);
-                return directoryId;
-            }
-            if (rs != null) rs.close();
-
-            // PostgreSQL: use INSERT with SELECT currval in same statement
-            log("} insert into dtb (name) values ('" + escapedPath + "')");
-            statement.execute("insert into dtb (name) values ('" + escapedPath + "');SELECT currval('dtb_did_seq')");
-            if (statement.getMoreResults()) {
-                rs = statement.getResultSet();
-                if (rs.next()) {
-                    int directoryId = rs.getInt(1);
-                    rs.close();
-                    directoryIdCache.put(path, directoryId);
-                    return directoryId;
-                }
-                if (rs != null) rs.close();
-            }
-        } catch (SQLException ex) {
-            ex.printStackTrace();
         }
         return -1;
     }

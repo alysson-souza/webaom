@@ -64,13 +64,41 @@ mapped drive or mounted folder and drag files from that local path.
 
 The CLI uses the desktop application's configuration, database, AniDB credentials, file extensions, and rules.
 
-### Running the CLI
+| Package        | Command                                          |
+| -------------- | ------------------------------------------------ |
+| Windows        | `webaom-cli`                                     |
+| macOS          | `/Applications/WebAOM.app/Contents/MacOS/WebAOM` |
+| Linux (Debian) | `webaom`                                         |
+| Linux AppImage | `./WebAOM-2.6.0-x86_64.AppImage`                 |
+| JAR            | `java -jar webaom-2.6.0-lite.jar`                |
 
-Both JARs include the CLI. Use the lite JAR with SQLite or the full JAR with PostgreSQL or MySQL:
+- **Windows.** The installer adds its folder to `PATH`, so `webaom-cli` works in a new Command Prompt or PowerShell window. `WebAOM.exe` in the same folder is the desktop app and shows no command output.
+- **macOS.** To type `webaom` instead of the full path, link it once: `sudo ln -s /Applications/WebAOM.app/Contents/MacOS/WebAOM /usr/local/bin/webaom`.
+- **Debian.** The package installs `/usr/bin/webaom`.
+- **AppImage.** Make the file executable first with `chmod +x WebAOM-2.6.0-x86_64.AppImage`.
+- **JAR.** Use the lite JAR with SQLite or the full JAR with PostgreSQL or MySQL.
+
+`webaom-cli` without arguments prints the CLI help. Started without arguments, the JAR, the AppImage and `webaom` on Linux open the desktop app; on a computer with no display, such as a NAS over SSH, they print the CLI help instead.
+
+### Command-line quick start
+
+Replace `webaom` below with the command for your package from the table above. Log in once, then let `process` do what **Start** does in the desktop app. Try it first on a folder with one file in it:
 
 ```bash
-java -jar webaom-2.6.0-lite.jar --help
-java -jar webaom-2.6.0-full.jar --help
+webaom login
+webaom process ~/Downloads/first-episode
+```
+
+`process` previews each file's MyList action and destination. In a terminal it asks before changing files or MyList. In a script, add `--apply` to make changes. Use `--dry-run` to preview without a prompt.
+
+On a fresh setup, MyList is on and filenames stay the same. Run `webaom rules edit` to enable the example rename rule or write your own. Check the active rules with `webaom config show`.
+
+Previews cache identifications in the shared database. Back it up before using this version for the first time. Once upgraded, the database cannot be opened by older WebAOM versions.
+
+A scheduled job can name every action, so that changing a setting in the desktop app doesn't change the job:
+
+```bash
+webaom process /srv/incoming --apply --mylist --rename --move --format jsonl
 ```
 
 ## Configuration
@@ -83,10 +111,12 @@ WebAOM stores its UTF-8 settings in the platform app-data directory:
 
 The main options are:
 
-- **Connection.** Set the AniDB host, ports, keep-alive interval, and delay between requests. The minimum delay is two seconds, and three seconds is recommended.
+- **Connection.** Set the AniDB host, ports, keep-alive interval, and delay between requests. The minimum delay is four seconds, AniDB's long-term limit; a longer delay is kept. Only one WebAOM, desktop app or command line, talks to AniDB at a time for each user on a computer.
 - **File Options.** Set the MyList state, source, storage, and watched status.
 - **Hash Functions.** Choose which hashes to calculate. ED2K is required.
 - **Wanted Extensions.** Choose which file types WebAOM processes. The default list includes AVI, OGM, MKV, and MP4.
+
+On the command line, `config keys` lists the settings that `config set NAME VALUE` changes, such as `anidb.delay` or `mylist.storage`, `config show` names the rules in use, and `logout` removes the saved password.
 
 ### File renaming rules
 
@@ -145,7 +175,7 @@ Use `;` for AND, `,` for OR, `!` for NOT.
 
 Plex, Jellyfin, and Emby expect TVDB season and episode numbers such as S01E01. AniDB uses absolute episode numbers. Use [FileBot](https://www.filebot.net/) to convert files after WebAOM renames them.
 
-The expression below expects files renamed with WebAOM's default template:
+The expression below expects files renamed with WebAOM's example template:
 `%ann (%yea) - %enr - %epn [%src-%res][%aud][%dub][%vid]-%grp`
 
 ```bash

@@ -26,6 +26,15 @@ public class AniDBException extends Exception {
     public static final int ANIDB_OUT_OF_SERVICE = 6;
     public static final int ANIDB_SERVER_ERROR = 7;
     public static final int ENCRYPTION = 8;
+    /** Reply 555: AniDB has temporarily banned this user or address. Distinct from {@link #CLIENT_USER}. */
+    public static final int USER_BANNED = 9;
+    /** Reply 505: AniDB refuses the request as sent; resending it unchanged gets the same answer. */
+    public static final int ILLEGAL_INPUT = 10;
+    /**
+     * AniDB's first encrypted reply could not be decrypted: the saved API key differs from the one in the AniDB
+     * profile. A failure after a reply has been decrypted is {@link #ENCRYPTION} instead.
+     */
+    public static final int API_KEY_MISMATCH = 11;
 
     private final int code;
 
@@ -33,8 +42,9 @@ public class AniDBException extends Exception {
         this(code, defaultMsg(code));
     }
 
+    /** A null {@code msg} falls back to the category's default text, so every failure has something to show. */
     public AniDBException(int code, String msg) {
-        super(msg);
+        super(msg != null ? msg : defaultMsg(code));
         this.code = code;
     }
 
