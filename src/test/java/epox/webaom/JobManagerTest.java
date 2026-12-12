@@ -99,8 +99,12 @@ class JobManagerTest {
         File source =
                 Files.writeString(sourceDir.resolve("episode.mkv"), "video").toFile();
         Files.writeString(sourceDir.resolve("episode.srt"), "subtitle");
+        Path extra = Files.writeString(sourceDir.resolve("episode.5.mkv"), "bonus");
+        Path extraSubtitle = Files.writeString(sourceDir.resolve("episode.5.en.srt"), "bonus subtitle");
         File destination = destinationDir.resolve("renamed.mkv").toFile();
         Job job = new Job(source, Job.HASHWAIT);
+        AppContext.jobs.add(job);
+        AppContext.jobs.add(new Job(extra.toFile(), Job.HASHWAIT));
 
         boolean success = JobManager.updatePath(job, destination);
 
@@ -110,6 +114,8 @@ class JobManagerTest {
         assertTrue(destination.exists());
         assertFalse(source.exists());
         assertTrue(destinationDir.resolve("renamed.srt").toFile().exists());
+        assertTrue(Files.exists(extra));
+        assertTrue(Files.exists(extraSubtitle));
     }
 
     @Test
@@ -137,11 +143,14 @@ class JobManagerTest {
                 Files.writeString(linkedFolder.resolve("Show.mkv"), "video").toFile();
         File destination = realFolder.resolve("Show.1080p.mkv").toFile();
         Job job = new Job(source, Job.HASHWAIT);
+        Path extra = Files.writeString(realFolder.resolve("Show.5.mkv"), "bonus");
+        AppContext.jobs.add(new Job(extra.toFile(), Job.HASHWAIT));
 
         boolean success = JobManager.updatePath(job, destination);
 
         assertTrue(success);
         assertEquals("video", Files.readString(realFolder.resolve("Show.1080p.mkv")));
+        assertTrue(Files.exists(extra));
         assertFalse(Files.exists(realFolder.resolve("Show.1080p.1080p.mkv")));
     }
 

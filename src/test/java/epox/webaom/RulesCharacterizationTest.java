@@ -121,6 +121,13 @@ class RulesCharacterizationTest {
     }
 
     @Test
+    void missingLanguageMetadataDoesNotDisableTheFallbackRule() {
+        job.anidbFile.setSubLanguage(null);
+        rules.setRenameRules("IF S(english) DO SET 'subbed'\nELSE DO SET 'fallback'");
+        assertEquals("fallback.mkv", rules.apply(job).getName());
+    }
+
+    @Test
     void apply_handlesUnknownGroupElseIfAndElseBranches() {
         job.anidbFile.setGroupId(0);
         job.anidbFile.setGroup(null);

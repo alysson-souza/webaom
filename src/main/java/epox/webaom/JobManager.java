@@ -21,7 +21,9 @@ import epox.webaom.ui.actions.jobs.JobDeleteScope;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -361,7 +363,18 @@ public final class JobManager {
                     + " cannot be renamed: Extensive fileinfo not available.");
             return false;
         }
-        return updatePath(job, AppContext.rules.apply(job));
+        File destination = ruleDestination(job);
+        return destination != null && updatePath(job, destination);
+    }
+
+    private static File ruleDestination(Job job) {
+        try {
+            return AppContext.rules.apply(job);
+        } catch (IllegalArgumentException exception) {
+            job.setError(exception.getMessage());
+            AppContext.gui.println(HyperlinkBuilder.formatAsError(exception.getMessage()));
+            return null;
+        }
     }
 
     public static boolean applyRulesForced(Job job) {
@@ -371,7 +384,7 @@ public final class JobManager {
                     + " cannot be renamed: Extensive fileinfo not available.");
             return false;
         }
-        File dest = AppContext.rules.apply(job);
+        File dest = ruleDestination(job);
         if (dest == null) {
             return false;
         }
@@ -528,16 +541,42 @@ public final class JobManager {
     /**
      * Lists the files that belong with a file being renamed or moved: those named after its base name followed by a
      * dot, such as {@code episode.srt} and {@code episode.en.srt} for {@code episode.mkv}. Files of other episodes
-     * that only start with the same text, such as {@code episode 10.srt}, are not included.
+     * that only start with the same text, such as {@code episode 10.srt}, are not included. Another queued
+     * video such as {@code episode.5.mkv} keeps its own companions, including {@code episode.5.en.srt}.
      */
     static File[] siblingFiles(File sourceFile) {
         String sourceFileName = sourceFile.getName();
         String siblingPrefix = baseNameOf(sourceFileName) + ".";
-        File[] siblings = sourceFile.getParentFile().listFiles(f -> {
+        File parent = sourceFile.getAbsoluteFile().getParentFile();
+        File[] siblings = parent.listFiles(f -> {
             String name = f.getName();
-            return name.startsWith(siblingPrefix) && !name.equals(sourceFileName);
+            return name.startsWith(siblingPrefix) && !name.equals(sourceFileName) && f.isFile();
         });
-        return siblings == null ? new File[0] : siblings;
+        if (siblings == null || siblings.length == 0) {
+            return new File[0];
+        }
+
+        Set<String> otherPrefixes = new LinkedHashSet<>();
+        for (Job job : AppContext.jobs.array()) {
+            File other = job.getFile();
+            if (other.getName().startsWith(siblingPrefix)
+                    && !other.getName().equals(sourceFileName)
+                    && sameDirectory(parent, other.getAbsoluteFile().getParentFile())) {
+                otherPrefixes.add(baseNameOf(other.getName()) + ".");
+            }
+        }
+        return Arrays.stream(siblings)
+                .filter(file -> otherPrefixes.stream().noneMatch(file.getName()::startsWith))
+                .toArray(File[]::new);
+    }
+
+    private static boolean sameDirectory(File parent, File otherParent) {
+        try {
+            return Files.isSameFile(parent.toPath(), otherParent.toPath());
+        } catch (IOException unavailable) {
+            // A saved job can refer to an unmounted share.
+            return false;
+        }
     }
 
     /**
