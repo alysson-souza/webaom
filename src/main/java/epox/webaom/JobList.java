@@ -32,6 +32,7 @@ public class JobList {
     public static final int QUEUE_NETWORK_IO = 2;
     private final ArrayList<Job> jobsList;
     private final HashSet<File> filePathSet;
+    // Workers change queues independently of the visible list. All queue access uses this same monitor.
     private final List<LinkedHashMap<Job, Job>> jobQueues;
     public TableModelJobs tableModel = null;
     private Job[] filteredJobs = null;
@@ -77,8 +78,10 @@ public class JobList {
         visibleJobs = null;
         jobsList.clear();
         filePathSet.clear();
-        for (LinkedHashMap<Job, Job> jobQueue : jobQueues) {
-            jobQueue.clear();
+        synchronized (jobQueues) {
+            for (LinkedHashMap<Job, Job> jobQueue : jobQueues) {
+                jobQueue.clear();
+            }
         }
     }
 
@@ -278,8 +281,11 @@ public class JobList {
         if (removedJobs.isEmpty()) {
             return 0;
         }
-        for (LinkedHashMap<Job, Job> queue : jobQueues) {
-            queue.keySet().removeAll(new HashSet<>(removedJobs));
+        Set<Job> removed = new HashSet<>(removedJobs);
+        synchronized (jobQueues) {
+            for (LinkedHashMap<Job, Job> queue : jobQueues) {
+                queue.keySet().removeAll(removed);
+            }
         }
         for (Job job : removedJobs) {
             if (job.isJobsVisible()) {
@@ -301,13 +307,18 @@ public class JobList {
     }
 
     public Job getJobDio() {
-        LinkedHashMap<Job, Job> queue = jobQueues.get(QUEUE_DISK_IO);
-        for (Job job : queue.values()) {
-            if (job.isJobsVisible()) {
-                return job;
+        return nextVisibleJob(QUEUE_DISK_IO);
+    }
+
+    private Job nextVisibleJob(int queue) {
+        synchronized (jobQueues) {
+            for (Job job : jobQueues.get(queue).values()) {
+                if (job.isJobsVisible()) {
+                    return job;
+                }
             }
+            return null;
         }
-        return null;
     }
 
     /**
@@ -319,28 +330,23 @@ public class JobList {
      * @param exclude jobs to exclude (already being processed)
      * @return list of jobs ready for processing
      */
-    public synchronized List<Job> getJobsDio(int maxCount, int status, Set<Job> exclude) {
+    public List<Job> getJobsDio(int maxCount, int status, Set<Job> exclude) {
         List<Job> jobs = new ArrayList<>();
-        LinkedHashMap<Job, Job> queue = jobQueues.get(QUEUE_DISK_IO);
-        for (Job job : queue.values()) {
-            if (jobs.size() >= maxCount) {
-                break;
-            }
-            if (job.isJobsVisible() && job.getStatus() == status && !exclude.contains(job)) {
-                jobs.add(job);
+        synchronized (jobQueues) {
+            for (Job job : jobQueues.get(QUEUE_DISK_IO).values()) {
+                if (jobs.size() >= maxCount) {
+                    break;
+                }
+                if (job.isJobsVisible() && job.getStatus() == status && !exclude.contains(job)) {
+                    jobs.add(job);
+                }
             }
         }
         return jobs;
     }
 
     public Job getJobNio() {
-        LinkedHashMap<Job, Job> queue = jobQueues.get(QUEUE_NETWORK_IO);
-        for (Job job : queue.values()) {
-            if (job.isJobsVisible()) {
-                return job;
-            }
-        }
-        return null;
+        return nextVisibleJob(QUEUE_NETWORK_IO);
     }
 
     public boolean workForDio() {
@@ -386,20 +392,5 @@ public class JobList {
             return QUEUE_ERROR;
         }
         return -1;
-    }
-
-    private void updateJobQueue(Job job, int status, boolean shouldAdd) {
-        if (status < 0) {
-            return;
-        }
-        int queueType = getQueueType(status);
-        if (queueType < 0) {
-            return;
-        }
-        if (shouldAdd) {
-            jobQueues.get(queueType).putIfAbsent(job, job);
-        } else {
-            jobQueues.get(queueType).remove(job);
-        }
     }
 }
